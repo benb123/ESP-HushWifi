@@ -4,7 +4,7 @@ The same modem as on the ESP8266, for a board with an original **ESP32 and 4MB o
 and messages are the ones in [the user guide](../HUSHWIFI.md); this page has only what is different.
 
 It is tested on one board, an ESP32-D0WDQ6 with a CP2102 USB chip, over WiFi with a computer on the
-serial port. There is no release for it: build it yourself.
+serial port. It is a trial version: [download it](https://github.com/benb123/ESP-HushWifi/releases/tag/1.7-esp32), or build it yourself.
 
 | | ESP-01 | ESP32 |
 |---|---|---|
@@ -12,21 +12,26 @@ serial port. There is no release for it: build it yourself.
 | SSH login, from dialling to the shell | 0.8 s | 0.5 s |
 | If the power fails during an update | it may need the cable | the old firmware still runs |
 
-## Build and install
+## Install
 
-You need the Arduino IDE with the `esp32` boards installed (tested with version 3.3.7).
-
-    ./esp32/build.sh
+Download `ESP-HushWiFi-esp32-1.7.bin` from [its release](https://github.com/benb123/ESP-HushWifi/releases/tag/1.7-esp32). Then, with your own port name:
 
     python3 -m pip install esptool
-    cd build/esp32/out
-    esptool --port PORT write-flash 0 modem.ino.merged.bin
+    esptool --port PORT write-flash 0 ESP-HushWiFi-esp32-1.7.bin
 
 This erases what was on the board, settings included. Then go on with
 [Join your WiFi](../HUSHWIFI.md#join-your-wifi).
 
 If writing stops with "The chip stopped responding", add `--baud 115200` in front of `write-flash`. If the
 computer sees no serial port at all, try another USB cable: many only carry power.
+
+## Build it yourself
+
+You need the Arduino IDE with the `esp32` boards installed (tested with version 3.3.7).
+
+    ./esp32/build.sh
+
+The file to install is then `build/esp32/out/modem.ino.merged.bin`.
 
 `build.sh esp32s3` and `build.sh esp32c3` build for those chips too, but that firmware has never run.
 
