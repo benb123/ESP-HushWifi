@@ -1,6 +1,6 @@
 #!/bin/sh
 # test.sh              all the tests that need no modem: about a minute
-# test.sh PORT         the tests of a real modem on that serial port: about eight minutes. This installs
+# test.sh PORT         the tests of a real modem on that serial port: about ten minutes. This installs
 #                      the current build over WiFi first, so it needs your signing key on the modem.
 # Needs python3, OpenSSH's sshd and openssl 3 or newer. The memory test also needs the ARM compiler
 # (ARM_TOOLS=its bin folder) and qemu-system-arm; without them it is skipped.
@@ -10,7 +10,7 @@ if [ ! -x $PY ]; then python3 -m venv build/venv && $PY -m pip install -q -r req
 bad=0
 if [ $# -gt 0 ]; then
     mkdir -p build/test/modem
-    for t in updatetest gettest tlstest; do echo "--- $t"; $PY esp8266/$t.py "$1" || bad=1; done
+    for t in updatetest speedtest gettest tlstest; do echo "--- $t"; $PY esp8266/$t.py "$1" || bad=1; done
     echo "--- modemtest"; $PY esp8266/modemtest.py "$1" build/test/modem || bad=1
 else
     ./build.sh san || exit 1

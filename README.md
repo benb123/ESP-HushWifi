@@ -15,8 +15,9 @@ so any terminal program that can use a Hayes modem can log in to a Linux compute
 
 *Hush* is for SSH.
 
-> **An early version.** It works on an ESP-01 with a computer in the C64's place. It has **not been
-> tested with a real C64 yet**, and nobody outside the project has reviewed its security.
+> **An early version.** The modem works: its serial port is tested at every speed from 300 to 115200
+> baud, on an ESP-01 connected to a computer. The one step not tried yet is wiring it to a real C64.
+> Nobody outside the project has reviewed its security.
 
 ## Features
 

@@ -20,8 +20,8 @@
 #include "update_key.h"
 #include "certs.h"
 
-#define VERSION "1.4"
-#define BUILD 5                 // goes up with every release: WiFi updates never go back
+#define VERSION "1.5"
+#define BUILD 6                 // goes up with every release: WiFi updates never go back
 #define TEXT2(x) #x
 #define TEXT(x) TEXT2(x)
 static const char buildMark[] __attribute__((used)) = "HUSHBUILD=" TEXT(BUILD);    // sign.py looks for this
@@ -116,7 +116,13 @@ static bool ringPut(const uint8_t* p, size_t n) {
     while (n--) ring[(ringAt + ringLen++) % sizeof ring] = *p++;
     return true;
 }
-static void say(const String& t) { Serial.print(t); }
+// At a low speed a long text takes seconds. Serial.write() would wait without a break, until the
+// chip's watchdog thinks that the program hangs and restarts it; this lets the rest run.
+static void put(uint8_t c) {
+    while (Serial.availableForWrite() < 2) delay(1);
+    Serial.write(c);
+}
+static void say(const String& t) { for (size_t i = 0; i < t.length(); i++) put(t[i]); }
 static void result(const char* t) { say(String("\r\n") + t + "\r\n"); }
 
 // ---------------------------------------------------------------- SSH
@@ -558,8 +564,8 @@ static bool pass(uint32_t n, bool toTheEnd) {               // from the server t
     while (toTheEnd || n--) {
         int c = nextByte();
         if (c < 0) return toTheEnd && !stopped && !late;
-        while (!Serial.availableForWrite()) { if (!mayGoOn()) return false; delay(1); }
-        Serial.write((uint8_t)c);
+        while (Serial.availableForWrite() < 2) { if (!mayGoOn()) return false; delay(1); }
+        put(c);
     }
     return true;
 }

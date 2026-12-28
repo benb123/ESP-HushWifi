@@ -12,8 +12,8 @@ and TLS ones, as for `https`. It comes from the Chimera-64 project, but does not
 
 > **This is an early version.** It has been tested on one ESP8266, an ESP-01, with a computer in the
 > C64's place: over WiFi it logs in to a real OpenSSH server in under a second, and passes long
-> output at the full 19200 baud without losing a byte. It has not been tested with a real C64 yet,
-> and nobody outside the project has reviewed the security. Try it at home first.
+> output at the full 19200 baud without losing a byte. Its serial port works at every speed from 300 to
+> 115200 baud. It has not been wired to a real C64 yet, and nobody outside the project has reviewed the security. Try it at home first.
 
 **Contents:** [What you need](#what-you-need) · [Install](#install-the-firmware) ·
 [Join your WiFi](#join-your-wifi) · [Log in with SSH](#log-in-with-ssh) ·
