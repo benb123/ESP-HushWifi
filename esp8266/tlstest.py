@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests TLS on a running Chimera-HushWiFi modem, against public web servers.
+"""Tests TLS on a running ESP-HushWiFi modem, against public web servers.
    tlstest.py PORT [words of names]      (needs pyserial, and the modem on the internet)"""
 import re, socket, subprocess, sys, tempfile, time
 import serial

@@ -1,4 +1,4 @@
-# Chimera-HushWiFi
+# ESP-HushWiFi
 
 **A WiFi modem for the Commodore 64 that speaks SSH.** Put this firmware on an ESP8266, a WiFi
 board that costs a few dollars, and a C64 with a terminal program can log in to a Linux computer,
@@ -453,7 +453,7 @@ the tests: `./test.sh`, and `./test.sh PORT` with a modem.
 
 ## Licence
 
-Chimera-HushWiFi is part of Chimera-64, under the MIT licence. It contains
+ESP-HushWiFi comes from the Chimera-64 project and is under the MIT licence. It contains
 [BearSSL](https://www.bearssl.org) by Thomas Pornin (MIT) and
 [poly1305-donna](https://github.com/floodyberry/poly1305-donna) by Andrew Moon (MIT or public
 domain), and it is built on the Arduino core for the ESP8266, which has its own licences.

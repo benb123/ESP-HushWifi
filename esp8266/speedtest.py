@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests a running Chimera-HushWiFi modem at every usual speed: a long text, a download and an upload.
+"""Tests a running ESP-HushWiFi modem at every usual speed: a long text, a download and an upload.
    speedtest.py PORT [speeds]      (needs pyserial; the modem is at 19200 before and after)"""
 import re, socket, sys, threading, time
 import serial

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests AT$GET on a running Chimera-HushWiFi modem: against a small web server here, which also
+"""Tests AT$GET on a running ESP-HushWiFi modem: against a small web server here, which also
 misbehaves, then against public ones.   gettest.py PORT [words of names]      (needs pyserial)"""
 import re, socket, sys, threading, time
 import serial

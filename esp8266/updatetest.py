@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests updates over WiFi on a running Chimera-HushWiFi modem: files it must refuse, then one it
+"""Tests updates over WiFi on a running ESP-HushWiFi modem: files it must refuse, then one it
 must install.   updatetest.py PORT [only words of test names]      (needs pyserial and the signing key)"""
 import hashlib, http.server, os, re, socket, subprocess, sys, tempfile, threading, time
 import serial

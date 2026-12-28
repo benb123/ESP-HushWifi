@@ -1,4 +1,4 @@
-// Chimera-HushWiFi: a WiFi modem for a C64 terminal on an ESP8266, with SSH.
+// ESP-HushWiFi: a WiFi modem for a C64 terminal on an ESP8266, with SSH.
 //
 //   AT$WIFI                    choose a network and type its password
 //   ATDT host:port             a plain connection (port 23: telnet)
@@ -891,7 +891,7 @@ static void command(String t) {
     }
     else if (up == "E0" || up == "E1") { set().flags = (set().flags & ~ECHO_) | (up == "E1" ? ECHO_ : 0); ok = save(); }
     else if (up == "I" || up == "I0") {
-        say("\r\nChimera-HushWiFi " VERSION "\r\nWiFi: ");
+        say("\r\nESP-HushWiFi " VERSION "\r\nWiFi: ");
         (void)*(volatile const char*)buildMark;
         say(WiFi.status() == WL_CONNECTED ? WiFi.SSID() + ", " + WiFi.localIP().toString() + ", " + WiFi.RSSI() + " dBm"
             : String(set().ssid[0] ? "not connected to " : "no network chosen: AT$WIFI") + set().ssid);
@@ -1117,7 +1117,7 @@ void setup() {
     Serial.begin(19200);
     haveBig();
     loadSettings();                                         // before the first say(), which looks at them
-    say("\r\n\r\nChimera-HushWiFi. AT? for help\r\n");
+    say("\r\n\r\nESP-HushWiFi. AT? for help\r\n");
     if (set().baud != 19200) { Serial.flush(); Serial.updateBaudRate(set().baud); }
     result("OK");
     Serial.flush();

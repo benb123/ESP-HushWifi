@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests AT$FLOW, Control-S and Control-Q, on a running Chimera-HushWiFi modem.
+"""Tests AT$FLOW, Control-S and Control-Q, on a running ESP-HushWiFi modem.
    flowtest.py PORT      (needs pyserial; the modem is at 19200)"""
 import re, socket, sys, threading, time
 import serial

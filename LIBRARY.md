@@ -8,12 +8,12 @@ modem commands: the firmware around it moves the bytes.
 
     ssh/        the library: ssh.h is the whole interface
     cli/        c64ssh, the same code as a command for a Mac or Linux computer
-    esp8266/    Chimera-HushWiFi (c64modem.ino), and a speed test over the serial cable (sshbench.ino)
+    esp8266/    ESP-HushWiFi (c64modem.ino), and a speed test over the serial cable (sshbench.ino)
     tls/        the TLS 1.3 client, a quick check of P-384 signatures, and their tests
     arm/        the same code on an emulated 32 bit microcontroller, to measure memory
     test.py     the SSH tests; ./test.sh runs all of them
 
-The finished modem is **Chimera-HushWiFi**: see its [user guide](HUSHWIFI.md). This page is about the
+The finished modem is **ESP-HushWiFi**: see its [user guide](HUSHWIFI.md). This page is about the
 libraries inside it.
 
 ## Try it
@@ -60,7 +60,7 @@ key and receiving 19KB. Its serial cable stood in for the network, so WiFi was *
 The ESP8266's ordinary stack is 4KB, too close for comfort: the test gives the client a stack of
 its own, the one that the Arduino core has for BearSSL. It has not run on an ESP32.
 
-Over WiFi, in Chimera-HushWiFi, the login takes 0.7 s from dialling to the shell at 160MHz, and
+Over WiFi, in ESP-HushWiFi, the login takes 0.7 s from dialling to the shell at 160MHz, and
 11KB of memory stay free during a session, while 17KB more are
 kept aside for TLS. `esp8266/modemtest.py` tests a running modem over its
 serial port, against a temporary server on the computer, `esp8266/updatetest.py` its updates,

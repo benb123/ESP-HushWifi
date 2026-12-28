@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests a running Chimera-HushWiFi modem over its serial port, against a temporary SSH server
+"""Tests a running ESP-HushWiFi modem over its serial port, against a temporary SSH server
 on this computer that accepts only the modem's key.
 
   modemtest.py PORT FOLDER [words of test names]     (needs pyserial; FOLDER: for keys and logs)
