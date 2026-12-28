@@ -10,7 +10,8 @@ over the cable. Needs the openssl command.
 
 A signed file is the image, a 4 byte build number, a 64 byte ECDSA P-256 signature and the length
 of those two (68, 4 bytes, low byte first). The signature covers
-SHA-256(SHA-256(image) + "HushWiFi update 1" + build number).
+SHA-256(SHA-256(image) + "HushWiFi update 1" + build number). For an ESP32 the text goes on with a
+space and the chip's name, so that no modem takes the firmware of another chip.
 """
 import hashlib, os, re, struct, subprocess, sys
 
@@ -35,8 +36,9 @@ def keygen():
     print("key in %s, public half in %s" % (KEY, HEADER))
 
 def sign(image, build=None):
-    if build is None: build = int(re.search(rb"HUSHBUILD=(\d+)", image).group(1))
-    text = hashlib.sha256(image).digest() + b"HushWiFi update 1" + struct.pack(">I", build)
+    mark = re.search(rb"HUSHBUILD=(\d+)( esp32\w*)?\0", image)
+    if build is None: build = int(mark.group(1))
+    text = hashlib.sha256(image).digest() + b"HushWiFi update 1" + (mark.group(2) or b"") + struct.pack(">I", build)
     der = ssl("dgst", "-sha256", "-sign", KEY, data=text)
     n = der[3]; r = der[4:4 + n]; s = der[6 + n:]
     assert der[0] == 0x30 and der[2] == 2 and der[4 + n] == 2 and len(s) == der[5 + n]

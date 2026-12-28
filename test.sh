@@ -2,6 +2,7 @@
 # test.sh              all the tests that need no modem: about a minute
 # test.sh PORT         the tests of a real modem on that serial port: about ten minutes. This installs
 #                      the current build over WiFi first, so it needs your signing key on the modem.
+# CHIP=esp32 test.sh PORT   the same for an ESP32
 # Needs python3, OpenSSH's sshd and openssl 3 or newer. The memory test also needs the ARM compiler
 # (ARM_TOOLS=its bin folder) and qemu-system-arm; without them it is skipped.
 cd "$(dirname "$0")" || exit 1

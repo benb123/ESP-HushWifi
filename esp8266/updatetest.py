@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Tests updates over WiFi on a running ESP-HushWiFi modem: files it must refuse, then one it
-must install.   updatetest.py PORT [only words of test names]      (needs pyserial and the signing key)"""
+must install.   updatetest.py PORT [only words of test names]      (needs pyserial and the signing key)
+For an ESP32: CHIP=esp32 (or esp32s3, esp32c3) in the environment."""
 import hashlib, http.server, os, re, socket, subprocess, sys, tempfile, threading, time
 import serial
+from ready import ready
 import sign
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-image = open(os.path.join(HERE, "../build/esp8266/out/c64modem.ino.bin"), "rb").read()
+CHIP = os.environ.get("CHIP", "esp8266")
+def built(chip): return os.path.join(HERE, "../build/%s/out/modem.ino.bin" % chip)
+image = open(built(CHIP), "rb").read()
 good = sign.sign(image)
-s = serial.Serial(); s.port = sys.argv[1]; s.baudrate = 19200; s.timeout = 0.05; s.dtr = False; s.rts = False; s.open()
+s = serial.Serial(); s.port = sys.argv[1]; s.baudrate = 19200; s.timeout = 0.05; s.dtr = False; s.rts = False; s.open(); ready(s)
 lan = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); lan.connect(("192.0.2.1", 9)); IP = lan.getsockname()[0]
 
 def at(cmd, want=rb"\r\n(OK|ERROR|NO DIALTONE)\r\n", t=30):
@@ -34,6 +38,9 @@ files = {
     "cut_off": (good, "cut off"),
     "small": (b"hello", "not firmware"),
 }
+other = "esp32" if CHIP == "esp8266" else "esp8266"
+if os.path.exists(built(other)):                             # signed with the right key, but for another chip
+    files["other_chip"] = (sign.sign(open(built(other), "rb").read()), "not firmware" if CHIP == "esp8266" else "not signed")
 class Web(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         name = self.path[1:]
@@ -59,7 +66,7 @@ def refuse(name, why):
         return re.search(r"Not updated: (.*?)\r", got).group(1)
     return f
 def install():
-    before = at("ATI"); got = at(URL + "good"); assert "Installing" in got, got
+    before = at("ATI"); got = at(URL + "good"); assert "Install" in got, got       # an ESP8266 is still installing, an ESP32 is done
     start = time.time(); end = start + 40; up = None
     while time.time() < end and not up:
         try: i = at("ATI", rb"\r\nOK\r\n", 1); up = time.time() - start

@@ -3,6 +3,7 @@
    speedtest.py PORT [speeds]      (needs pyserial; the modem is at 19200 before and after)"""
 import re, socket, sys, threading, time
 import serial
+from ready import ready
 SPEEDS = [int(x) for x in sys.argv[2:]] or [300, 1200, 2400, 4800, 9600, 38400, 57600, 115200]
 data = bytes(range(256)) * 64
 lan = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); lan.connect(("192.0.2.1", 9))
@@ -19,7 +20,7 @@ def serve():
         except OSError: pass
         c.close()
 threading.Thread(target=serve, daemon=True).start()
-s = serial.Serial(); s.port = sys.argv[1]; s.baudrate = 19200; s.timeout = 0.05; s.dtr = False; s.rts = False; s.open()
+s = serial.Serial(); s.port = sys.argv[1]; s.baudrate = 19200; s.timeout = 0.05; s.dtr = False; s.rts = False; s.open(); ready(s)
 def ask(command, want, t):
     s.reset_input_buffer(); s.write(command.encode() + b"\r"); got = b""; end = time.time() + t
     while time.time() < end:

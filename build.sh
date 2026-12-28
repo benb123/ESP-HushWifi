@@ -1,5 +1,5 @@
 #!/bin/sh
-# build.sh        c64ssh for this computer
+# build.sh        hushssh for this computer
 # build.sh san    the same with the address and undefined behaviour checks
 # build.sh arm    the client on an emulated 32 bit microcontroller, to measure its memory
 set -e
@@ -25,11 +25,11 @@ if [ ! -f "$out/libdeps.a" ]; then
 fi
 WARN="-Wall -Wextra -Wno-unused-parameter -Wno-unknown-pragmas"
 if [ "$kind" = arm ]; then
-    $CC $FLAGS $WARN -nostartfiles -specs=nano.specs -specs=nosys.specs -Wl,--gc-sections,-Map="$out/c64ssh.map" -T arm/mps2.ld \
-        ssh/ssh.c ssh/ecdsa256.c arm/main.c "$out/libdeps.a" -o "$out/c64ssh.elf" 2>&1 | grep -v 'not implemented and will always fail\|in function\|warning: _' || true
-    "$(dirname "$CC")/arm-none-eabi-size" "$out/c64ssh.elf"
+    $CC $FLAGS $WARN -nostartfiles -specs=nano.specs -specs=nosys.specs -Wl,--gc-sections,-Map="$out/hushssh.map" -T arm/mps2.ld \
+        ssh/ssh.c ssh/ecdsa256.c arm/main.c "$out/libdeps.a" -o "$out/hushssh.elf" 2>&1 | grep -v 'not implemented and will always fail\|in function\|warning: _' || true
+    "$(dirname "$CC")/arm-none-eabi-size" "$out/hushssh.elf"
 else
-    $CC $FLAGS $WARN ssh/ssh.c ssh/ecdsa256.c cli/main.c "$out/libdeps.a" -o "$out/c64ssh" &
+    $CC $FLAGS $WARN ssh/ssh.c ssh/ecdsa256.c cli/main.c "$out/libdeps.a" -o "$out/hushssh" &
     $CC $FLAGS $WARN -Itls tls/tls13.c tls/ecdsa.c tls/p384.c cli/tls13.c deps/bearssl/src/x509/x509_minimal.c \
         deps/bearssl/src/x509/x509_decoder.c "$out/libdeps.a" -o "$out/tls13"
     wait

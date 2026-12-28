@@ -3,6 +3,7 @@
    flowtest.py PORT      (needs pyserial; the modem is at 19200)"""
 import re, socket, sys, threading, time
 import serial
+from ready import ready
 STOP, GO = b"\x13", b"\x11"
 data = bytes(range(256)) * 36
 lan = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); lan.connect(("192.0.2.1", 9))
@@ -22,7 +23,7 @@ def one(c):
 def serve():
     while True: threading.Thread(target=one, args=(web.accept()[0],), daemon=True).start()
 threading.Thread(target=serve, daemon=True).start()
-s = serial.Serial(); s.port = sys.argv[1]; s.baudrate = 19200; s.timeout = 0.02; s.dtr = False; s.rts = False; s.open()
+s = serial.Serial(); s.port = sys.argv[1]; s.baudrate = 19200; s.timeout = 0.02; s.dtr = False; s.rts = False; s.open(); ready(s)
 def until(want, t=10):
     got = b""; end = time.time() + t
     while time.time() < end:
@@ -50,7 +51,7 @@ def not_sent_on():
     ask("ATDT " + HOST, b"CONNECT 19200\r\n"); s.write(b"keep" + STOP + b"a" + GO + b"bEND"); until(b"NO CARRIER\r\n"); assert came[0] == b"keepabEND", came[0]
 def off_passes_all():
     ask("AT$FLOW=0"); ask("ATDT " + HOST, b"CONNECT 19200\r\n"); s.write(b"keep" + STOP + GO + b"END"); until(b"NO CARRIER\r\n"); ask("AT$FLOW=1"); assert came[0] == b"keep" + STOP + GO + b"END", came[0]
-def c64_was_reset():
+def terminal_was_reset():
     """Return, Control-C and +++ get an answer although nobody says Control-Q"""
     s.write(STOP); time.sleep(0.2); ask("AT")
     ask("AT$GET=http://" + HOST + "/", b"CONNECT 19200\r\n"); s.write(STOP); collect(0.5); s.write(b"\x03"); until(b"NO CARRIER\r\n")
@@ -59,7 +60,7 @@ def long_text(): s.write(b"AT?\r"); time.sleep(0.1); s.write(STOP); a = collect(
 def full_speed(): start = time.time(); ask("AT$GET=http://" + HOST + "/", b"CONNECT 19200\r\n"); t = time.time(); n = 0; got = until(b"\r\nOK\r\n", 30); v = len(data) / (time.time() - t); assert v > 1700, "%d a second" % v; return "%d bytes a second of 1920" % v
 def remembered(): assert b"flow control: Control-S" in ask("ATI")
 bad = 0; ask("AT$FLOW=1")
-for f in (remembered, full_speed, download, connection, not_sent_on, off_passes_all, long_text, c64_was_reset):
+for f in (remembered, full_speed, download, connection, not_sent_on, off_passes_all, long_text, terminal_was_reset):
     start = time.time()
     try: note, ok = f() or "", "ok  "
     except AssertionError as e: note, ok, bad = str(e)[:300], "FAIL", bad + 1; s.write(GO); time.sleep(1.2); s.write(b"+++"); time.sleep(1.3); s.write(b"\x03\rATH\r"); time.sleep(1)

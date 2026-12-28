@@ -1,4 +1,4 @@
-// c64ssh: the small SSH client on a computer. It uses the same code as the WiFi modem, so it
+// hushssh: the small SSH client on a computer. It uses the same code as the WiFi modem, so it
 // is the place to test it against real servers.
 #include "ssh.h"
 #include <errno.h>
@@ -28,7 +28,7 @@ static size_t outLen;
 static volatile sig_atomic_t resized;
 
 static void cooked(void) { if (rawMode) tcsetattr(0, TCSAFLUSH, &oldTerm); rawMode = 0; }
-static void die(const char* what) { cooked(); fprintf(stderr, "c64ssh: %s\n", what); exit(255); }
+static void die(const char* what) { cooked(); fprintf(stderr, "hushssh: %s\n", what); exit(255); }
 static void onWinch(int n) { resized = 1; }
 
 static void raw(void) {
@@ -71,7 +71,7 @@ static void printPublic(const uint8_t key[32]) {
     char text[200];
     if (!ssh_public_blob(key, blob)) die("bad key file");
     base64(blob, sizeof blob, text, 1);
-    printf("ecdsa-sha2-nistp256 %s c64ssh\n", text);
+    printf("ecdsa-sha2-nistp256 %s hushssh\n", text);
 }
 
 // A question on the terminal itself, not on standard input
@@ -165,9 +165,9 @@ static int dial(const char* host, const char* port) {
 }
 
 static const char usage[] =
-    "c64ssh [options] user@host[:port]\n"
-    "c64ssh --keygen              make this program's own key and show its public line\n"
-    "  -i FILE                    use this key file (default ~/.c64ssh/key)\n"
+    "hushssh [options] user@host[:port]\n"
+    "hushssh --keygen              make this program's own key and show its public line\n"
+    "  -i FILE                    use this key file (default ~/.hushssh/key)\n"
     "  --exec COMMAND             run a command instead of a shell\n"
     "  --home DIR                 keep the key and the known servers here\n"
     "  --accept-new               trust a server's key the first time without asking\n"
@@ -200,7 +200,7 @@ int main(int argc, char** argv) {
         else target = a;
     }
     if (home) snprintf(dir, sizeof dir, "%s", home);
-    else snprintf(dir, sizeof dir, "%s/.c64ssh", getenv("HOME") ? getenv("HOME") : ".");
+    else snprintf(dir, sizeof dir, "%s/.hushssh", getenv("HOME") ? getenv("HOME") : ".");
     mkdir(dir, 0700);
     snprintf(known, sizeof known, "%s/known_hosts", dir);
     snprintf(keyPath, sizeof keyPath, "%s/key", dir);

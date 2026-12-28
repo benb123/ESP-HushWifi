@@ -7,15 +7,15 @@ set -e
 cd "$(dirname "$0")/.."
 ./getdeps.sh
 CLI=${ARDUINO_CLI:-"/Applications/Arduino IDE.app/Contents/Resources/app/lib/backend/resources/arduino-cli"}
-name=${1:-c64modem}
+name=${1:-modem}
 dir=build/esp8266/$name; rm -rf "$dir"; mkdir -p "$dir/src"
 B=deps/bearssl/src
 cp esp8266/$name.ino "$dir/"
 donna='deps/donna/poly1305-donna.h deps/donna/poly1305-donna-16.h'
 (echo '#define POLY1305_16BIT'; cat deps/donna/poly1305-donna.c) > "$dir/src/poly1305-donna.c"
-if [ "$name" = c64modem ]; then
+if [ "$name" = modem ]; then
     # TLS uses the BearSSL of the Arduino core, so SSH does too: one copy, its tables in flash
-    cp esp8266/update_key.h esp8266/certs.h "$dir/"
+    cp esp8266/update_key.h esp8266/certs.h esp8266/board.h esp8266/tls12.h "$dir/"
     cp ssh/ssh.h $donna tls/p384.c tls/p384.h tls/p384_table.h tls/ecdsa.c tls/tls13.c tls/tls13.h "$dir/src/"
     echo '#include <bearssl/bearssl.h>' > "$dir/src/bearssl.h"
     (echo '#define SSH_SYSTEM_BEARSSL'; cat ssh/ssh.c) > "$dir/src/ssh.c"
@@ -29,6 +29,6 @@ else
     sed 's#ec/ecdsa_i15_vrfy_raw.c#vrfy_raw.h#; s#ec/ecdsa_i15_sign_raw.c#sign_raw.h#' ssh/ecdsa256.c > "$dir/src/ecdsa256.c"
 fi
 "$CLI" compile -b esp8266:esp8266:generic:eesz=1M,FlashMode=dout,ResetMethod=ck,xtal=160 --output-dir build/esp8266/out "$dir"
-if [ "$name" = c64modem ] && [ -f "${HUSHWIFI_KEY:-$HOME/.hushwifi/signing.pem}" ]; then
-    python3 esp8266/sign.py build/esp8266/out/c64modem.ino.bin build/esp8266/out/hushwifi.bin
+if [ "$name" = modem ] && [ -f "${HUSHWIFI_KEY:-$HOME/.hushwifi/signing.pem}" ]; then
+    python3 esp8266/sign.py build/esp8266/out/modem.ino.bin build/esp8266/out/hushwifi.bin
 fi

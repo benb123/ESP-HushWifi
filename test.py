@@ -15,8 +15,8 @@ import asyncssh
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DIR = os.path.join(HERE, "build", os.environ.get("TESTDIR", "test"))
-CLI = os.path.join(HERE, "build", "san", "c64ssh")
-ELF = os.path.join(HERE, "build", "arm", "c64ssh.elf")
+CLI = os.path.join(HERE, "build", "san", "hushssh")
+ELF = os.path.join(HERE, "build", "arm", "hushssh.elf")
 USER = getpass.getuser()
 STACK_LIMIT, STATE_LIMIT = 4000, 4400          # bytes, on a 32 bit processor
 SEQ = b"".join(b"%d\n" % i for i in range(1, 30001))
