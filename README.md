@@ -6,6 +6,7 @@ modem commands: the firmware around it moves the bytes.
 
     ssh/        the library: ssh.h is the whole interface
     cli/        c64ssh, the same code as a command for a Mac or Linux computer
+    esp8266/    a test on a real ESP8266, over its serial cable
     arm/        the same code on an emulated 32 bit microcontroller, to measure memory
     test.py     the tests
 
@@ -34,21 +35,27 @@ ECDSA host key (`ssh-keygen -A` makes any that are missing).
 
 ## What it needs
 
-Measured on an emulated Cortex-M3 connected to a real OpenSSH server:
+Measured on an ESP8266 (an ESP-01 with 1MB of flash), logging in to a real OpenSSH server with a
+key and receiving 19KB. Its serial cable stood in for the network, so WiFi was **not** running:
+
+| | 80MHz | 160MHz |
+|---|---|---|
+| Login, start to shell | 1.2 s | 0.7 s |
+| Longest single call | 0.52 s | 0.26 s |
+| Decrypting 19KB of output | 0.53 s | 0.51 s |
 
 | | |
 |---|---|
 | State (`sizeof(ssh_client)`) | 4104 bytes, with 2KB receive and 1KB send buffers |
-| Stack, at the deepest point | 3788 bytes |
+| Stack, at the deepest point | 3748 bytes (3788 on an emulated Cortex-M3) |
 | Buffer for terminal output | the window: 2KB unless set otherwise |
-| Program, crypto and C library included | 38KB |
-| Login | 51 million instructions, the longest single call 27 million |
+| Program, crypto and C library included | 38KB (Cortex-M3) |
 
-It has **not run on an ESP8266 or ESP32 yet**. On the ESP8266:
+The ESP8266's ordinary stack is 4KB, too close for comfort: the test gives the client a stack of
+its own, the one that the Arduino core has for BearSSL. It has not run on an ESP32, or over WiFi.
 
-- The ordinary stack is 4KB, so 3788 bytes fits with little to spare. Give the client a stack of
-  its own, as the Arduino core does for BearSSL.
-- One call during login may take long enough to upset the watchdog. Measure it first.
+`esp8266/build.sh` builds that test with the Arduino tools, and `esp8266/sshbench.py` is the
+computer's end of it.
 
 ## Using it
 
