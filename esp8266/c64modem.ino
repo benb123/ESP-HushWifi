@@ -1,0 +1,588 @@
+// Chimera-HushWiFi: a WiFi modem for a C64 terminal on an ESP8266, with SSH.
+//
+//   AT$WIFI                    choose a network and type its password
+//   ATDT host:port             a plain connection (port 23: telnet)
+//   ATDT ssh:user@host[:port]  a login on another computer
+//   AT?                        all the commands
+//
+// The library in ssh/ does the SSH part. Its callbacks run on a separate stack, where nothing
+// may wait or yield: they only put things into buffers, and loop() does the rest.
+#include <ESP8266WiFi.h>
+#include <EEPROM.h>
+#include <StackThunk.h>
+#include "src/ssh.h"
+
+extern "C" {
+size_t thunk_ssh_input(ssh_client*, const uint8_t*, size_t);
+size_t thunk_ssh_pending(ssh_client*, const uint8_t**);
+make_stack_thunk(ssh_input);
+make_stack_thunk(ssh_pending);
+int os_get_random(unsigned char* buf, size_t len);
+}
+
+// ---------------------------------------------------------------- settings, in one flash sector
+
+#define MAGIC 0x4D343643u
+#define HOSTS 12
+#define HOST_NAME 48
+struct Settings {
+    uint32_t magic, crc, baud;
+    uint8_t echo, haveKey;
+    char ssid[33], pass[65];
+    uint8_t key[32], seed[32];
+    struct { char name[HOST_NAME]; uint8_t sha[32]; } hosts[HOSTS];
+};
+static Settings& set() { return *(Settings*)EEPROM.getDataPtr(); }
+
+static uint32_t checksum() {
+    const uint8_t* p = (const uint8_t*)&set().baud;
+    uint32_t c = ~0u;
+    for (size_t n = sizeof(Settings) - 8; n--;) {
+        c ^= *p++;
+        for (int k = 0; k < 8; k++) c = c >> 1 ^ (c & 1 ? 0xEDB88320u : 0);
+    }
+    return ~c;
+}
+static bool save() { set().crc = checksum(); return EEPROM.commit(); }
+static void loadSettings() {
+    EEPROM.begin(sizeof(Settings));
+    if (set().magic == MAGIC && set().crc == checksum()) return;
+    memset(&set(), 0, sizeof(Settings));
+    set().magic = MAGIC; set().baud = 19200; set().echo = 1;
+}
+
+// ---------------------------------------------------------------- state
+
+enum { NONE, PLAIN, SSH };
+enum { COMMAND, HOSTKEY, PASSWORD, NETNAME, NETPASS };      // what a typed line is for
+static WiFiClient net;
+static uint8_t kind, asking;
+static bool online;                                         // typed bytes go to the connection
+static bool telnet;
+static ssh_client* ssh;
+static String dialed, user, netName;
+static uint8_t hostSha[32];
+static bool wantHostKey, wantPassword, passwordAgain, shellOpen;
+static uint32_t dialedAt;
+
+static uint8_t ring[3072];                                  // on its way to the C64
+static uint16_t ringAt, ringLen, ringText;                  // ringText: of these, not terminal data
+static uint8_t in[512];
+static uint16_t inAt, inLen;
+static char line[160];
+static uint8_t lineLen;
+
+static uint8_t plus;                                        // the +++ escape
+static uint32_t lastTyped;
+static uint8_t telnetState, telnetVerb;
+
+static bool ringPut(const uint8_t* p, size_t n) {
+    if (n > sizeof ring - ringLen) return false;
+    while (n--) ring[(ringAt + ringLen++) % sizeof ring] = *p++;
+    return true;
+}
+static void say(const String& t) { Serial.print(t); }
+static void result(const char* t) { say(String("\r\n") + t + "\r\n"); }
+
+// ---------------------------------------------------------------- SSH
+
+static int onHostKey(void*, const uint8_t*, const uint8_t sha[32]) {
+    memcpy(hostSha, sha, 32);
+    wantHostKey = true;
+    return SSH_HOSTKEY_WAIT;
+}
+static void onPassword(void*, int tries) { wantPassword = true; passwordAgain = tries > 0; }
+static void onData(void*, const uint8_t* p, size_t n) { ringPut(p, n); }   // the window keeps it from overflowing
+static void onText(void*, const char* p, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        if (ringLen + 2 > sizeof ring - 2048) return;       // a long banner must not take the data's room
+        if (p[i] == '\n' && ringPut((const uint8_t*)"\r", 1)) ringText++;
+        if (ringPut((const uint8_t*)p + i, 1)) ringText++;
+    }
+}
+static void onOpen(void*) { shellOpen = true; }
+
+// Everything secret rests on this. The chip's generator is good only while the radio is on, so
+// it is mixed with a seed that is kept in flash and replaced at every use.
+static void randomSeed64(uint8_t out[64]) {
+    struct { uint8_t old[32], chip[64]; uint32_t t[4]; } mix;
+    memcpy(mix.old, set().seed, 32);
+    for (int i = 0; i < 64; i++) { os_get_random(mix.chip + i, 1); delayMicroseconds(50); }
+    mix.t[0] = micros(); mix.t[1] = ESP.getCycleCount(); mix.t[2] = ESP.getChipId(); mix.t[3] = WiFi.RSSI();
+    br_sha256_context h;
+    for (uint8_t i = 0; i < 3; i++) {
+        br_sha256_init(&h);
+        br_sha256_update(&h, &i, 1);
+        br_sha256_update(&h, &mix, sizeof mix);
+        br_sha256_out(&h, i < 2 ? out + 32 * i : set().seed);
+    }
+    memset(&mix, 0, sizeof mix);
+    save();
+}
+
+static void base64(const uint8_t* p, size_t n, String& o, bool pad) {
+    static const char a[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for (size_t i = 0; i < n; i += 3) {
+        uint32_t v = p[i] << 16 | (i + 1 < n ? p[i + 1] << 8 : 0) | (i + 2 < n ? p[i + 2] : 0);
+        o += a[v >> 18]; o += a[v >> 12 & 63];
+        if (i + 1 < n) o += a[v >> 6 & 63]; else if (pad) o += '=';
+        if (i + 2 < n) o += a[v & 63]; else if (pad) o += '=';
+    }
+}
+
+static int findHost() {
+    for (int i = 0; i < HOSTS; i++) if (dialed == set().hosts[i].name) return i;
+    return -1;
+}
+
+static void hangUp(const char* why) {
+    if (kind == SSH) {
+        ssh_close(ssh);
+        const uint8_t* p;
+        size_t n = ssh_pending(ssh, &p);
+        if (n && net.connected()) net.write(p, n);
+        ssh_wipe(ssh); free(ssh); ssh = 0;
+        stack_thunk_del_ref();
+    }
+    net.stop();
+    kind = NONE; online = false; asking = COMMAND; plus = 0;
+    ringLen = ringText = inAt = inLen = lineLen = 0;
+    wantHostKey = wantPassword = shellOpen = false;
+    result(why);
+}
+
+static bool startSsh() {
+    static ssh_config cfg;
+    uint8_t seed[64];
+    if (!(ssh = (ssh_client*)malloc(sizeof *ssh))) return false;
+    stack_thunk_add_ref();
+    memset(&cfg, 0, sizeof cfg);
+    cfg.user = user.c_str(); cfg.term = "vt100"; cfg.cols = 80; cfg.rows = 24; cfg.baud = set().baud;
+    cfg.window = 2048;
+    if (set().haveKey) cfg.key = set().key;
+    cfg.hostkey = onHostKey; cfg.password = onPassword; cfg.data = onData; cfg.text = onText; cfg.open = onOpen;
+    randomSeed64(seed);
+    ssh_init(ssh, &cfg, seed, sizeof seed);
+    memset(seed, 0, sizeof seed);
+    return true;
+}
+
+static void sshAsk() {                                      // questions that came up in the library
+    if (wantHostKey) {
+        wantHostKey = false;
+        int i = findHost();
+        if (i >= 0 && !memcmp(set().hosts[i].sha, hostSha, 32)) { ssh_hostkey_answer(ssh, 1); return; }
+        if (i >= 0) {
+            say("\r\nWARNING: " + dialed + " has a different key than before.\r\n"
+                "Someone may be pretending to be it. If you know why it\r\nchanged: AT$FORGET=" + dialed + "\r\n");
+            ssh_hostkey_answer(ssh, 0);
+            return;
+        }
+        String t = "\r\nFirst connection to " + dialed + ". Its key is\r\nSHA256:";
+        base64(hostSha, 32, t, false);
+        say(t + "\r\nIs that right (yes/no)? ");
+        asking = HOSTKEY; lineLen = 0;
+    } else if (wantPassword) {
+        wantPassword = false;
+        say(passwordAgain ? "\r\nWrong. Password: " : "\r\nPassword: ");
+        asking = PASSWORD; lineLen = 0;
+    }
+}
+
+static void rememberHost() {
+    for (int i = 0; i < HOSTS; i++) if (!set().hosts[i].name[0]) {
+        strcpy(set().hosts[i].name, dialed.c_str());
+        memcpy(set().hosts[i].sha, hostSha, 32);
+        save();
+        ssh_hostkey_answer(ssh, 1);
+        return;
+    }
+    say("\r\nThe list of known servers is full: AT$HOSTS, AT$FORGET\r\n");
+    ssh_hostkey_answer(ssh, 0);
+}
+
+// ---------------------------------------------------------------- telnet: just enough to say no
+
+static size_t telnetIn(uint8_t* p, size_t n) {
+    size_t k = 0;
+    for (size_t i = 0; i < n; i++) {
+        uint8_t c = p[i];
+        switch (telnetState) {
+        case 0: if (c == 255) telnetState = 1; else p[k++] = c; break;
+        case 1:
+            if (c == 255) { p[k++] = c; telnetState = 0; }
+            else if (c == 250) telnetState = 3;
+            else if (c >= 251 && c <= 254) { telnetVerb = c; telnetState = 2; }
+            else telnetState = 0;
+            break;
+        case 2:
+            if (telnetVerb == 251 || telnetVerb == 253) {   // WILL, DO: only echo and "suppress go ahead"
+                bool ok = c == 3 || (c == 1 && telnetVerb == 251);
+                uint8_t r[3] = { 255, (uint8_t)(telnetVerb == 251 ? (ok ? 253 : 254) : (ok ? 251 : 252)), c };
+                net.write(r, 3);
+            }
+            telnetState = 0;
+            break;
+        case 3: if (c == 255) telnetState = 4; break;
+        default: telnetState = c == 240 ? 0 : 3;
+        }
+    }
+    return k;
+}
+
+// ---------------------------------------------------------------- dialling
+
+static void dial(String to) {
+    if (kind != NONE) { result("ERROR"); return; }
+    to.trim();
+    if (WiFi.status() != WL_CONNECTED) { result("NO DIALTONE"); return; }   // no WiFi
+    String low = to;
+    low.toLowerCase();
+    bool secure = low.startsWith("ssh:");
+    if (secure) {
+        to = to.substring(4);
+        while (to.startsWith("/")) to = to.substring(1);
+        int at = to.lastIndexOf('@');
+        if (at < 1 || at > SSH_MAX_USER) { say("\r\nSay ATDT ssh:user@host\r\n"); result("ERROR"); return; }
+        user = to.substring(0, at);
+        to = to.substring(at + 1);
+    }
+    to.toLowerCase();
+    int port = secure ? 22 : 23, c = to.indexOf(':');
+    if (c >= 0) { port = to.substring(c + 1).toInt(); to = to.substring(0, c); }
+    dialed = to + ":" + port;
+    if (!to.length() || port < 1 || port > 65535 || dialed.length() >= HOST_NAME) { result("ERROR"); return; }
+    net.setTimeout(8000);
+    if (!net.connect(to.c_str(), port)) { net.stop(); result("NO ANSWER"); return; }
+    net.setNoDelay(true);
+    net.keepAlive(60, 10, 5);
+    ringAt = ringLen = ringText = inAt = inLen = 0;
+    dialedAt = millis();
+    telnet = !secure && port == 23;
+    telnetState = 0;
+    if (secure) {
+        kind = SSH;
+        if (!startSsh()) { kind = NONE; net.stop(); result("ERROR"); }
+    } else {
+        kind = PLAIN;
+        online = true; plus = 0; lastTyped = millis();
+        result(("CONNECT " + String(set().baud)).c_str());
+    }
+}
+
+// ---------------------------------------------------------------- commands
+
+// The radio stays off until there is a network to join. It needs bursts of more than 300mA,
+// which a weak supply cannot give: then the modem has at least said hello before it stops.
+static void radioOn() {
+    if (WiFi.getMode() == WIFI_STA) return;
+    WiFi.persistent(false);                                 // the network is kept in our own settings
+    WiFi.mode(WIFI_STA);
+    WiFi.setSleepMode(WIFI_NONE_SLEEP);
+    WiFi.setAutoReconnect(true);
+}
+
+static void joinWifi() {
+    radioOn();
+    WiFi.disconnect();
+    WiFi.begin(set().ssid, set().pass);
+}
+
+static void waitWifi() {
+    say("\r\nConnecting");
+    for (int i = 0; i < 40 && WiFi.status() != WL_CONNECTED; i++) { delay(500); if (i % 2) say("."); }
+    if (WiFi.status() == WL_CONNECTED) { say("\r\n" + WiFi.localIP().toString()); result("OK"); }
+    else if (WiFi.status() == WL_WRONG_PASSWORD) { say("\r\nWrong password"); result("ERROR"); }
+    else { say("\r\nNo connection"); result("ERROR"); }
+}
+
+static void showKey() {
+    if (!set().haveKey) {
+        uint8_t seed[64];
+        if (WiFi.status() != WL_CONNECTED) { say("\r\nJoin a WiFi network first: the key needs its randomness\r\n"); result("ERROR"); return; }
+        randomSeed64(seed);
+        set().haveKey = ssh_make_key(seed, sizeof seed, set().key);
+        memset(seed, 0, sizeof seed);
+        if (!set().haveKey || !save()) { result("ERROR"); return; }
+    }
+    uint8_t blob[SSH_KEY_BLOB];
+    String t = "\r\necdsa-sha2-nistp256 ";
+    ssh_public_blob(set().key, blob);
+    base64(blob, sizeof blob, t, true);
+    say(t + " hushwifi\r\n");
+    result("OK");
+}
+
+static const char help[] PROGMEM =
+    "\r\nAT$WIFI            choose a network"
+    "\r\nATDT host:port     connect"
+    "\r\nATDT ssh:user@host log in with SSH"
+    "\r\n+++ ATO ATH        pause, go on, hang up"
+    "\r\nAT$KEY             this modem's public key,"
+    "\r\n                   for authorized_keys"
+    "\r\nAT$HOSTS AT$FORGET=host:port"
+    "\r\nAT$BAUD=19200      300 to 115200"
+    "\r\nATE0 ATE1 ATI AT$FACTORY\r\n";
+
+static bool copyText(char* to, size_t size, const String& from) {
+    if (from.length() >= size) return false;
+    memset(to, 0, size);
+    strcpy(to, from.c_str());
+    return true;
+}
+
+static void command(String t) {
+    t.trim();
+    String up = t;
+    up.toUpperCase();
+    if (!up.length()) return;
+    if (!up.startsWith("AT")) { result("ERROR"); return; }
+    up = up.substring(2); t = t.substring(2);
+    up.trim(); t.trim();
+    String arg = t.substring(t.indexOf('=') + 1);
+    bool ok = true;
+    if (up == "" || up == "&W") {}
+    else if (up == "Z") { if (kind != NONE) { hangUp("OK"); return; } }
+    else if (up == "?" || up == "$?") say(FPSTR(help));
+    else if (up.startsWith("DT") || up.startsWith("DP")) { dial(t.substring(2)); return; }
+    else if (up.startsWith("D")) { dial(t.substring(1)); return; }
+    else if (up == "H" || up == "H0") { if (kind != NONE) { hangUp("OK"); return; } }
+    else if (up == "O" || up == "O0") {
+        if (kind == NONE || !(kind == PLAIN || shellOpen)) { result("NO CARRIER"); return; }
+        online = true; plus = 0; lastTyped = millis();
+        result(("CONNECT " + String(set().baud)).c_str());
+        return;
+    }
+    else if (up == "E0" || up == "E1") { set().echo = up == "E1"; ok = save(); }
+    else if (up == "I" || up == "I0") {
+        say("\r\nChimera-HushWiFi 1.0\r\nWiFi: ");
+        say(WiFi.status() == WL_CONNECTED ? WiFi.SSID() + ", " + WiFi.localIP().toString() + ", " + WiFi.RSSI() + " dBm"
+            : String(set().ssid[0] ? "not connected to " : "no network chosen: AT$WIFI") + set().ssid);
+        say("\r\nFree memory: " + String(ESP.getFreeHeap()) + ", last start: " + ESP.getResetReason() + "\r\n");
+    }
+    else if (up == "$WIFI") {
+        if (kind != NONE) { result("ERROR"); return; }
+        say("\r\nLooking for networks...\r\n");
+        Serial.flush();
+        radioOn();
+        int n = WiFi.scanNetworks();
+        if (n > 20) n = 20;
+        for (int i = 0; i < n; i++) say(String(i + 1) + "  " + WiFi.SSID(i) + "  " + WiFi.RSSI(i) + "\r\n");
+        say("Number or name: ");
+        asking = NETNAME; lineLen = 0;
+        return;
+    }
+    else if (up.startsWith("$BAUD=")) {
+        long b = arg.toInt();
+        if (b < 300 || b > 115200) ok = false;
+        else {
+            set().baud = b; save();
+            result("OK");                                   // still at the old speed
+            Serial.flush(); delay(20);
+            Serial.updateBaudRate(b);
+            return;
+        }
+    }
+    else if (up == "$KEY") { showKey(); return; }
+    else if (up == "$HOSTS") {
+        for (int i = 0; i < HOSTS; i++) if (set().hosts[i].name[0]) {
+            String s = String("\r\n") + set().hosts[i].name + "\r\n  SHA256:";
+            base64(set().hosts[i].sha, 32, s, false);
+            say(s);
+        }
+        say("\r\n");
+    }
+    else if (up.startsWith("$FORGET=")) {
+        ok = false;
+        arg.trim(); arg.toLowerCase();
+        for (int i = 0; i < HOSTS; i++) if (arg.length() && arg == set().hosts[i].name) {
+            memset(&set().hosts[i], 0, sizeof set().hosts[i]);
+            ok = save();
+        }
+    }
+    else if (up == "$FACTORY") {                            // the key and the WiFi password go too
+        if (kind != NONE) { result("ERROR"); return; }
+        uint32_t baud = set().baud;
+        memset(&set(), 0, sizeof(Settings));
+        set().magic = MAGIC; set().baud = baud; set().echo = 1;
+        ok = save();
+        WiFi.disconnect();
+    }
+    else if (up == "$UPDATE") {                             // wait for new firmware on the serial port
+        result("OK");
+        Serial.flush();
+        ESP.rebootIntoUartDownloadMode();
+    }
+    else ok = false;
+    result(ok ? "OK" : "ERROR");
+}
+
+static void typedLine() {
+    line[lineLen] = 0;
+    String t = line;
+    uint8_t what = asking;
+    memset(line, 0, sizeof line);
+    lineLen = 0;
+    asking = COMMAND;
+    switch (what) {
+    case HOSTKEY:
+        t.trim(); t.toLowerCase();
+        if (t == "yes" || t == "y") rememberHost(); else ssh_hostkey_answer(ssh, 0);
+        break;
+    case PASSWORD:
+        if (!ssh_password(ssh, t.c_str())) hangUp("ERROR"); else say("\r\n");
+        dialedAt = millis();
+        break;
+    case NETNAME: {
+        int n = t.toInt();
+        netName = n >= 1 && n <= WiFi.scanComplete() && String(n) == t ? WiFi.SSID(n - 1) : t;
+        WiFi.scanDelete();
+        if (!netName.length() || netName.length() > 32) { result("ERROR"); break; }
+        say("\r\nPassword: ");
+        asking = NETPASS;
+        break;
+    }
+    case NETPASS:
+        if (!copyText(set().ssid, sizeof set().ssid, netName) || !copyText(set().pass, sizeof set().pass, t) || !save()) { result("ERROR"); break; }
+        joinWifi();
+        waitWifi();
+        break;
+    default: command(t);
+    }
+}
+
+static void typedInLine(uint8_t c) {
+    bool echo = asking == HOSTKEY || asking == NETNAME || (asking == COMMAND && set().echo);
+    if (c == 3 && asking != COMMAND) {                      // Control-C leaves a question
+        if (kind != NONE) hangUp("NO CARRIER"); else { asking = COMMAND; lineLen = 0; result("ERROR"); }
+    } else if (c == '\r') {
+        if (echo) Serial.write(c);
+        typedLine();
+    } else if (c == 8 || c == 127 || c == 20) {
+        if (lineLen) { lineLen--; if (echo) say("\b \b"); }
+    } else if (c >= 32 && lineLen < sizeof line - 1) {
+        line[lineLen++] = c;
+        if (echo) Serial.write(c);
+    }
+}
+
+// ---------------------------------------------------------------- moving the bytes
+
+static size_t toConnection(const uint8_t* p, size_t n) {
+    if (kind == SSH) return ssh_write(ssh, p, n);
+    size_t room = net.availableForWrite();
+    if (n > room) n = room;
+    if (telnet && n) {                                      // 255 is sent twice
+        if (room < 2) return 0;
+        if (*p == 255) { uint8_t two[2] = { 255, 255 }; net.write(two, 2); return 1; }
+        size_t k = 0;
+        while (k < n && p[k] != 255) k++;
+        n = k;
+    }
+    return n ? net.write(p, n) : 0;
+}
+
+static void typedOnline() {
+    static uint8_t held[64];
+    static uint8_t heldLen, heldAt;
+    if (heldAt == heldLen) {
+        heldAt = heldLen = 0;
+        while (heldLen < sizeof held && Serial.available()) held[heldLen++] = Serial.read();
+        if (heldLen) {
+            // +++ with a second of silence on both sides
+            uint32_t now = millis();
+            bool quiet = now - lastTyped > 1000;
+            for (uint8_t i = 0; i < heldLen; i++) {
+                if (held[i] != '+') plus = 0;
+                else if (plus || (quiet && !i)) { if (++plus > 3) plus = 0; }
+            }
+            lastTyped = now;
+        }
+    }
+    if (heldAt < heldLen) heldAt += toConnection(held + heldAt, heldLen - heldAt);
+    if (plus == 3 && millis() - lastTyped > 1000) { plus = 0; online = false; lineLen = 0; result("OK"); }
+}
+
+static void sendPending() {
+    const uint8_t* p;
+    for (;;) {
+        size_t n = thunk_ssh_pending(ssh, &p), room = net.availableForWrite();
+        if (n > room) n = room;
+        if (!n) return;
+        n = net.write(p, n);
+        if (!n) return;
+        ssh_sent(ssh, n);
+    }
+}
+
+static void toC64() {
+    // While not online only messages go out; the session's data waits
+    size_t n = Serial.availableForWrite(), have = online ? ringLen : ringText;
+    if (n > have) n = have;
+    if (n > sizeof ring - ringAt) n = sizeof ring - ringAt;
+    if (!n) return;
+    n = Serial.write(ring + ringAt, n);
+    ringAt = (ringAt + n) % sizeof ring;
+    ringLen -= n;
+    size_t text = n < ringText ? n : ringText;
+    ringText -= text;
+    if (kind == SSH && n > text) ssh_consumed(ssh, n - text);
+}
+
+static void serveConnection() {
+    if (kind == PLAIN) {
+        size_t room = sizeof ring - ringLen;
+        int k = net.available();
+        if (k > 0 && room) {
+            if ((size_t)k > sizeof in) k = sizeof in;
+            if ((size_t)k > room) k = room;
+            k = net.read(in, k);
+            if (k > 0) ringPut(in, telnet ? telnetIn(in, k) : k);
+        }
+        if (!net.connected() && !net.available() && (!ringLen || !online)) hangUp("NO CARRIER");
+        return;
+    }
+    if (inAt == inLen) {
+        int k = net.available();
+        inAt = inLen = 0;
+        if (k > 0) { k = net.read(in, k > (int)sizeof in ? sizeof in : k); if (k > 0) inLen = k; }
+    }
+    if (inAt < inLen) inAt += thunk_ssh_input(ssh, in + inAt, inLen - inAt);
+    sendPending();
+    if (shellOpen && dialedAt && !ringText) {
+        dialedAt = 0;
+        online = true; plus = 0; lastTyped = millis();
+        result(("CONNECT " + String(set().baud)).c_str());
+    }
+    if ((wantHostKey || wantPassword) && !ringText) { sshAsk(); sendPending(); }
+    if (ssh_closed(ssh)) {
+        if (online ? ringLen : ringText) return;
+        if (ssh->error) say(String("\r\n") + ssh->error);
+        hangUp("NO CARRIER");
+    } else if (!net.connected() && !net.available() && inAt == inLen && (!ringLen || !online)) {
+        hangUp("NO CARRIER");
+    } else if (dialedAt && asking == COMMAND && millis() - dialedAt > 60000) {
+        say("\r\nThe server does not answer");
+        hangUp("NO CARRIER");
+    }
+}
+
+void setup() {
+    Serial.setRxBufferSize(1024);
+    Serial.begin(19200);
+    say("\r\n\r\nChimera-HushWiFi. AT? for help\r\n");
+    loadSettings();
+    if (set().baud != 19200) { Serial.flush(); Serial.updateBaudRate(set().baud); }
+    result("OK");
+    Serial.flush();
+    if (set().ssid[0]) joinWifi();
+}
+
+void loop() {
+    if (kind != NONE) serveConnection();
+    toC64();
+    if (online) typedOnline();
+    // While a login is under way only its questions take typed lines
+    else if (Serial.available() && (kind == NONE || asking != COMMAND || kind == PLAIN || shellOpen)) typedInLine(Serial.read());
+    else if (kind == SSH && !online && !shellOpen && Serial.peek() == 3) { Serial.read(); hangUp("NO CARRIER"); }
+}

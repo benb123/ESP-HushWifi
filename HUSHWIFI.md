@@ -1,0 +1,304 @@
+# Chimera-HushWiFi
+
+**A WiFi modem for the Commodore 64 that speaks SSH.** Put this firmware on an ESP8266, a WiFi
+board that costs a few dollars, and a C64 with a terminal program can log in to a Linux computer,
+a Mac or a Raspberry Pi over an encrypted connection:
+
+    ATDT ssh:pi@192.168.1.20
+
+The modem does all the encryption, so the C64 needs nothing special: any terminal program that can
+use a Hayes modem will do. It makes plain connections too, for BBSes. It comes from the Chimera-64
+project, but does not need a Chimera-64.
+
+> **This is an early version.** It has been tested on one ESP8266, an ESP-01, with a computer in the
+> C64's place: over WiFi it logs in to a real OpenSSH server in under a second, and passes long
+> output at the full 19200 baud without losing a byte. It has not been tested with a real C64 yet,
+> and nobody outside the project has reviewed the security. Try it at home first.
+
+**Contents:** [What you need](#what-you-need) · [Install](#install-the-firmware) ·
+[Join your WiFi](#join-your-wifi) · [Log in with SSH](#log-in-with-ssh) ·
+[Log in without a password](#log-in-without-a-password) · [Connect to a C64](#connect-it-to-a-c64) ·
+[Plain connections](#plain-connections) · [Commands](#commands) · [Messages](#messages) ·
+[Problems](#when-something-goes-wrong) · [Security](#how-safe-is-it) · [Limits](#limits) ·
+[Build it yourself](#build-it-yourself)
+
+## What you need
+
+- **An ESP8266 board with 1MB of flash or more.** An ESP-01, a D1 mini or a NodeMCU will do. For a
+  C64, a D1 mini or NodeMCU is easier: it has its own USB port and power supply.
+- **For an ESP-01, a USB adapter** made for it, ideally with a programming switch or button.
+- **A computer** to install the firmware from. After that the modem works by itself.
+- **A 2.4GHz WiFi network.** The ESP8266 cannot see 5GHz networks.
+- **A server to log in to**, with OpenSSH 9.6 or newer. Many Linux systems have the needed
+  protection in older versions too.
+
+## Install the firmware
+
+You need the firmware file `c64modem.ino.bin` ([build it](#build-it-yourself)) and Espressif's
+`esptool`, version 4:
+
+    pip install "esptool<5"
+
+**1. Find the port.** Plug the board in and look for a new serial port:
+
+| | Command | Typical name |
+|---|---|---|
+| Mac | `ls /dev/cu.usb*` | `/dev/cu.usbserial-1130` |
+| Linux | `ls /dev/ttyUSB*` | `/dev/ttyUSB0` |
+| Windows | Device Manager, under Ports | `COM3` |
+
+**2. Put the board in programming mode.**
+
+- **D1 mini, NodeMCU:** nothing to do.
+- **ESP-01:** unplug it. Set the adapter's switch to PROG, or hold its button, or join GPIO0 to GND.
+  Then plug it in. The chip only looks at GPIO0 as it starts, so it has to be done in this order.
+
+**3. Write it.** Use your own port name:
+
+    esptool.py --port /dev/cu.usbserial-1130 --baud 115200 write_flash --flash_mode dout --flash_size detect 0 c64modem.ino.bin
+
+For an ESP-01 on an adapter without automatic reset, add `--before no_reset` in front of
+`write_flash`. If `esptool` then fails, plug the chip in again before the next try: such an adapter
+allows one conversation each time.
+
+This replaces whatever was on the board.
+
+**4. Start it.** Unplug the board, switch the adapter back (or remove the jumper) and plug it in.
+
+## Join your WiFi
+
+You can do this on the C64, or on the computer with any serial terminal at **19200 baud, 8 data
+bits, no parity, 1 stop bit**. On a Mac or Linux computer:
+
+    screen /dev/cu.usbserial-1130 19200
+
+(To leave `screen`: Ctrl-A, then K, then Y.)
+
+Press Return, type `AT$WIFI`, and answer with the number or the name of your network. The password
+is not shown while you type:
+
+    AT$WIFI
+    Looking for networks...
+    1  HomeNet  -52
+    2  Neighbours  -80
+    Number or name: 1
+    Password:
+    Connecting..
+    192.168.1.57
+    OK
+
+The number after each name is the signal: -50 is strong, -80 is weak. The modem remembers the
+network and joins it by itself each time it starts. For a network without a password, just press
+Return.
+
+## Log in with SSH
+
+    ATDT ssh:user@host
+    ATDT ssh:user@host:2222
+
+`user` is your name on the server, up to 32 characters. `host` is its address or name.
+
+**The first time, check the server.** The modem shows the server's key and asks:
+
+    First connection to 192.168.1.20:22. Its key is
+    SHA256:RF6S9qwiJ6LxTy//HZBtZ73lc0wqHe1n2lY3a7eB/G4
+    Is that right (yes/no)?
+
+To see the true one, run this on the server and compare:
+
+    ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key.pub
+
+After `yes` the modem remembers it. If the key is ever different, it refuses to connect: see
+[Problems](#when-something-goes-wrong).
+
+Then type your password, which is not shown. You have three tries. `CONNECT 19200` means that
+you are in. To leave, type `exit`.
+
+**Terminal settings.** The modem tells the server that it has a VT100 with 80 columns and 24 lines.
+If your terminal program shows 40 columns, type this on the server after logging in:
+
+    stty cols 40 rows 25
+
+Use a terminal program in **ASCII or VT100 mode**, not PETSCII, or passwords and names with capital
+letters will come out wrong.
+
+## Log in without a password
+
+The modem can have a key of its own, which is safer than a password.
+
+1. Type `AT$KEY`. The first time, the modem makes a key. It then shows one long line that starts
+   with `ecdsa-sha2-nistp256`.
+2. On the server, add that line to the file `~/.ssh/authorized_keys`. It must stay **one** line. It
+   is easiest to copy with the modem connected to a computer.
+3. Dial as before. The modem tries its key first, and asks for a password only if the key is
+   refused.
+
+Anyone who has the modem can then log in as you. If it is lost, delete that line on the server.
+
+## Connect it to a C64
+
+> The ESP8266 works at **3.3V**. The C64's user port and RS-232 cartridges use higher voltages,
+> which can destroy it. Always use a level converter as described here. These connections follow
+> the usual standards, but have not been tested with this firmware yet.
+
+**With a SwiftLink, Turbo232 or similar cartridge** (up to 19200 baud, recommended). These have a
+real RS-232 port, so use a **MAX3232** module between it and the board:
+
+| Cartridge, 9 pin plug | MAX3232 | ESP8266 |
+|---|---|---|
+| 3 (sends) | RS-232 in → logic out | RX |
+| 2 (receives) | RS-232 out ← logic in | TX |
+| 5 | GND | GND |
+
+Run the MAX3232 module at 3.3V. Many terminal programs also wait for the control signals: on the
+cartridge's plug, join 7 to 8, and join 1, 4 and 6 together.
+
+**With the user port.** Its serial signals are 5V, so use a logic level converter (3.3V to 5V):
+
+| User port | | ESP8266 |
+|---|---|---|
+| M (PA2), sends | → converter → | RX |
+| B and C joined (FLAG2, PB0), receive | ← converter ← | TX |
+| N | | GND |
+
+The C64's own serial routines are reliable to about 1200 or 2400 baud. Set the modem to match
+first: `AT$BAUD=1200`.
+
+**Power.** The ESP8266 takes short bursts of more than 300mA. Do not power it from the user port's
+5V pin, which is meant for 100mA. Give it its own USB supply, or a 3.3V regulator for 500mA or
+more, and join the grounds.
+
+**ESP-01 pins**, seen from the side with the chips, antenna at the top:
+
+            antenna
+      GND  GPIO2  GPIO0  RX
+      TX   EN     RST    VCC (3.3V only)
+
+EN must be connected to 3.3V. Check the markings on yours, as drawings of this board are often
+seen from the other side.
+
+## Plain connections
+
+    ATDT bbs.example.com:6400
+    ATDT 192.168.1.30
+
+Without a port number the modem uses 23, and answers the telnet negotiation that servers there
+expect. On other ports every byte passes through unchanged. Plain connections are not encrypted.
+
+## Commands
+
+Capital letters do not matter in commands. They do in user names and passwords.
+
+| Command | Does |
+|---|---|
+| `AT` | Answers `OK` |
+| `AT?` | Shows the commands |
+| `ATI` | Shows the version, the network, the address and the signal |
+| `AT$WIFI` | Chooses a network |
+| `ATDT ssh:user@host[:port]` | Logs in with SSH (port 22) |
+| `ATDT host[:port]` | Makes a plain connection (port 23) |
+| `+++` | Back to commands without hanging up. Wait a second before and after |
+| `ATO` | Goes on with the connection |
+| `ATH` | Hangs up |
+| `AT$KEY` | Shows the modem's public key, and makes one the first time |
+| `AT$HOSTS` | Lists the servers it knows, 12 at most |
+| `AT$FORGET=host:port` | Forgets a server |
+| `AT$BAUD=n` | Changes the speed, 300 to 115200. `OK` still comes at the old speed. Remembered |
+| `ATE0`, `ATE1` | Does not show, or shows, the commands you type |
+| `AT$FACTORY` | Erases the network, its password, the key and the known servers |
+| `AT$UPDATE` | Waits for new firmware, as in programming mode. Restart the board to cancel |
+
+Control-C cancels a question or a login.
+
+## Messages
+
+| Message | Means |
+|---|---|
+| `OK` | Done |
+| `CONNECT n` | Connected; `n` is the speed between the C64 and the modem |
+| `NO CARRIER` | The connection has ended |
+| `NO ANSWER` | No server answers at that address and port |
+| `NO DIALTONE` | The modem is not on a WiFi network |
+| `ERROR` | The command is wrong, or it failed |
+
+## When something goes wrong
+
+**Nothing on the screen.** Check the speed: 19200 unless you changed it. Swap RX and TX. A few odd
+characters when the board starts are normal: the chip greets at a speed of its own.
+
+**`AT$WIFI` does not list my network.** It is probably 5GHz only. Turn on 2.4GHz in the router.
+
+**`the server has no ECDSA P-256 host key`.** On the server, run `sudo ssh-keygen -A` and restart
+its SSH service.
+
+**`the server is too old (no strict key exchange)`.** Update OpenSSH on the server.
+
+**`the server has no ChaCha20-Poly1305`** or **`no curve25519 key exchange`.** Someone removed it in
+the server's settings: look at `Ciphers` and `KexAlgorithms` in `/etc/ssh/sshd_config`.
+
+**`WARNING: ... has a different key than before`.** If you have just reinstalled the server, or it
+got a new address, that is why: type `AT$FORGET=host:port` and dial again. Otherwise do not
+connect: another computer may be posing as yours.
+
+**`login refused` without asking for a password.** The server does not allow passwords
+(`PasswordAuthentication no`). Use [a key](#log-in-without-a-password).
+
+**Characters are lost in long output.** The modem sends at full speed and cannot see when the C64 is
+busy. Choose a lower speed with `AT$BAUD`.
+
+**The screen is full of codes like `[0;32m`.** The terminal program does not understand VT100.
+Try a different one, or type `export TERM=dumb` on the server.
+
+**`esptool` says `No serial data received`.** The chip is not in programming mode. Do step 2 of
+[Install](#install-the-firmware) again, unplugging it first. If it never answers, try another
+adapter: that was the cause with one of ours.
+
+## How safe is it?
+
+**What it protects.** Everything between the modem and the server is encrypted and checked, so
+others on the WiFi or the internet can neither read nor change it. It uses the same modern methods
+as OpenSSH: Curve25519, ECDSA P-256 and ChaCha20-Poly1305, with strict key exchange. The
+cryptography comes from BearSSL and poly1305-donna; the SSH code around it is new.
+
+**What it does not protect:**
+
+- **The cable between the C64 and the modem.** Your password travels over it unencrypted.
+- **The modem itself.** The WiFi password and the modem's key are stored in it without encryption.
+  Anyone holding it can read them. Type `AT$FACTORY` before giving it away.
+- **You, if you answer `yes` without looking.** Compare the key the first time.
+- **Plain connections.** `ATDT host:port` is as open as it always was.
+
+For a server on the internet, use a key, and an account that can do no harm.
+
+## Limits
+
+- One connection at a time, and none coming in.
+- SSH gives a login shell only: no file transfer and no port forwarding.
+- One choice of each cryptographic method, so very old or unusual servers do not work.
+- No hardware flow control (RTS/CTS) yet, so the C64 has to keep up with the chosen speed.
+- The screen size told to the server is always 80 by 24.
+
+## Build it yourself
+
+You need a Mac or Linux computer, `git`, and the [Arduino IDE](https://www.arduino.cc/en/software) 2
+or `arduino-cli`, with the **esp8266** boards 3.1.2 installed
+([how](https://arduino-esp8266.readthedocs.io/en/latest/installing.html)). Then, in this folder:
+
+    esp8266/build.sh
+
+On Linux, first say where the tool is: `export ARDUINO_CLI=$(which arduino-cli)`. The first time it
+downloads the two cryptography libraries. The firmware is then
+`build/esp8266/out/c64modem.ino.bin`.
+
+To update a modem that already runs this firmware, without touching GPIO0:
+
+    python3 esp8266/flash.py PORT build/esp8266/out/c64modem.ino.bin
+
+The [README](README.md) describes the SSH library inside, for use in other projects, and its tests.
+
+## Licence
+
+Chimera-HushWiFi is part of Chimera-64, under the MIT licence. It contains
+[BearSSL](https://www.bearssl.org) by Thomas Pornin (MIT) and
+[poly1305-donna](https://github.com/floodyberry/poly1305-donna) by Andrew Moon (MIT or public
+domain), and it is built on the Arduino core for the ESP8266, which has its own licences.

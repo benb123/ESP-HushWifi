@@ -1,13 +1,16 @@
 #!/bin/sh
-# Builds sshbench for an ESP8266 with 1MB of flash (an ESP-01), with the Arduino tools.
+# build.sh             the WiFi modem, for an ESP8266 with 1MB of flash or more
+# build.sh sshbench    the speed and memory test without WiFi
+# It uses the Arduino tools with the esp8266 boards installed.
 # Arduino wants one folder without include paths, so the needed files are gathered in one.
 set -e
 cd "$(dirname "$0")/.."
 ./getdeps.sh
 CLI=${ARDUINO_CLI:-"/Applications/Arduino IDE.app/Contents/Resources/app/lib/backend/resources/arduino-cli"}
-dir=build/esp8266/sshbench; rm -rf "$dir"; mkdir -p "$dir/src"
+name=${1:-c64modem}
+dir=build/esp8266/$name; rm -rf "$dir"; mkdir -p "$dir/src"
 B=deps/bearssl/src
-cp esp8266/sshbench.ino "$dir/"
+cp esp8266/$name.ino "$dir/"
 cp ssh/ssh.c ssh/ssh.h deps/bearssl/inc/*.h $B/inner.h $B/config.h deps/donna/poly1305-donna.h deps/donna/poly1305-donna-16.h "$dir/src/"
 for f in codec/ccopy codec/dec32be codec/enc32be ec/ec_c25519_m15 ec/ec_keygen ec/ec_p256_m15 ec/ec_pubkey ec/ec_secp256r1 \
          ec/ec_secp384r1 ec/ec_secp521r1 ec/ecdsa_i15_bits hash/sha2small int/i15_add int/i15_bitlen int/i15_decmod int/i15_decode \
@@ -16,4 +19,4 @@ for f in codec/ccopy codec/dec32be codec/enc32be ec/ec_c25519_m15 ec/ec_keygen e
 (echo '#define POLY1305_16BIT'; cat deps/donna/poly1305-donna.c) > "$dir/src/poly1305-donna.c"
 cp $B/ec/ecdsa_i15_vrfy_raw.c "$dir/src/vrfy_raw.h"; cp $B/ec/ecdsa_i15_sign_raw.c "$dir/src/sign_raw.h"
 sed 's#ec/ecdsa_i15_vrfy_raw.c#vrfy_raw.h#; s#ec/ecdsa_i15_sign_raw.c#sign_raw.h#' ssh/ecdsa256.c > "$dir/src/ecdsa256.c"
-"$CLI" compile -b esp8266:esp8266:generic:eesz=1M,FlashMode=dout,ResetMethod=ck --output-dir build/esp8266/out "$dir"
+"$CLI" compile -b esp8266:esp8266:generic:eesz=1M,FlashMode=dout,ResetMethod=ck,xtal=160 --output-dir build/esp8266/out "$dir"
