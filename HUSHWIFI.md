@@ -189,7 +189,8 @@ expect. On other ports every byte passes through unchanged. Plain connections ar
 
 ## TLS connections
 
-TLS is the encryption that web servers use for `https`:
+TLS is the encryption that web servers use for `https`. The modem uses TLS 1.3, and 1.2 with servers
+that do not have it:
 
     ATDT tls:example.com
     ATDT tls:example.com:8443
@@ -210,11 +211,11 @@ a web page there is an easier way, [below](#fetch-a-page). It also suits BBSes a
 has no clock of its own. It gets the time after joining the WiFi.
 
 **Which servers work.** Those with a certificate from one of the 113 authorities that Mozilla trusts
-for web sites, and with TLS 1.2. That is nearly every public server. A server at home with a
+for web sites, and with TLS 1.3 or 1.2. That is nearly every public server. A server at home with a
 certificate that it made itself is refused; use SSH for that one.
 
-**How long it takes.** 1.5 to 3.5 seconds to connect, with the servers we tried. Certificates with
-4096 bit RSA keys take longer. About 12KB of memory stay free while connected.
+**How long it takes.** 1 to 2.5 seconds to connect with TLS 1.3, and up to 4 with 1.2. About 14KB of memory stay
+free while connected. `ATI`, after `+++`, tells you which version is in use.
 
 ## Fetch a page
 
@@ -336,8 +337,12 @@ server made its own, or the modem's [list](#refresh-the-authorities) is too old.
 **`Not connected: the modem could not get the time from the internet`.** The WiFi works but the
 internet does not, or the router blocks NTP (UDP port 123).
 
-**`Not connected: the server has no TLS 1.2 with a modern cipher`.** It offers only TLS 1.3, which this
-modem does not have yet, or only outdated ciphers, which it refuses.
+**`Not connected: the server has only outdated encryption`.** The modem refuses versions and ciphers that
+are no longer safe.
+
+**`Not connected: something was changed on its way here`**, or **`the server does not have the key of its
+certificate`.** Someone may be interfering with the connection. If it happens with every server,
+suspect the network you are on.
 
 **`NO ANSWER` from a `tls:` server that is there.** It may just be slow: dial again. If it never works,
 there may be no TLS on that port.
@@ -357,7 +362,7 @@ adapter: that was the cause with one of ours.
 **What it protects.** Everything between the modem and the server is encrypted and checked, so
 others on the WiFi or the internet can neither read nor change it. It uses the same modern methods
 as OpenSSH: Curve25519, ECDSA P-256 and ChaCha20-Poly1305, with strict key exchange. The
-cryptography comes from BearSSL and poly1305-donna; the SSH code around it is new.
+cryptography comes from BearSSL and poly1305-donna; the SSH and TLS 1.3 code around it is new.
 
 **What it does not protect:**
 
@@ -366,6 +371,8 @@ cryptography comes from BearSSL and poly1305-donna; the SSH code around it is ne
   Anyone holding it can read them. Type `AT$FACTORY` before giving it away.
 - **You, if you answer `yes` without looking.** Compare the key the first time.
 - **What a server learns from `AT$GET`.** Like any web program it sends its name and version, `HushWiFi`.
+- **Which version of TLS is used.** Someone on the way can force 1.2 instead of 1.3. The modem's 1.2 is
+  still safe, as it leaves out everything outdated.
 - **Anything after the server's certificate.** `tls:` proves the server's name, not that its owner is
   honest. The modem does not check whether a certificate was withdrawn before its date.
 - **Plain connections.** `ATDT host:port` is as open as it always was.
@@ -377,7 +384,7 @@ For a server on the internet, use a key, and an account that can do no harm.
 - One connection at a time, and none coming in.
 - SSH gives a login shell only: no file transfer and no port forwarding.
 - One choice of each cryptographic method in SSH, so very old or unusual servers do not work.
-- TLS 1.2 only, not 1.3, and only its modern ciphers (forward secrecy, with ChaCha20 or AES-GCM).
+- TLS 1.3 and 1.2 only, and of 1.2 only the modern ciphers (forward secrecy, with ChaCha20 or AES-GCM).
 - `AT$GET` only fetches: no forms, no log-ins, no cookies.
 - No hardware flow control (RTS/CTS) yet, so the C64 has to keep up with the chosen speed.
 - The screen size told to the server is always 80 by 24.
@@ -420,7 +427,8 @@ twice a year is enough:
 Then raise `VERSION` and `BUILD`, build, and [update](#updates) the modem. Nothing stops working on a
 fixed day if you forget, but servers with newer authorities will be refused.
 
-The [README](README.md) describes the SSH library inside, for use in other projects, and its tests.
+[LIBRARY.md](LIBRARY.md) describes the SSH and TLS libraries inside, for use in other projects. To run
+the tests: `./test.sh`, and `./test.sh PORT` with a modem.
 
 ## Licence
 

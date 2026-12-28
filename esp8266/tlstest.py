@@ -26,9 +26,9 @@ def good(host, path="/", want="HTTP/1.1 200"):
     return f
 def memory():
     at("ATDT tls:www.debian.org", rb"CONNECT \d+\r\n", 40); time.sleep(1.2); s.write(b"+++"); until(rb"\r\nOK\r\n", 4)
-    m = re.search(r"memory: (\d+), largest piece: (\d+)", at("ATI")); at("ATH")
+    i = at("ATI"); m = re.search(r"memory: (\d+), largest piece: (\d+)", i); at("ATH"); how = re.search(r"Connected with (.*?)\r", i).group(1)
     assert int(m.group(1)) > 6000, m.group(0)
-    return "%s bytes free while connected, largest piece %s" % m.groups()
+    return "%s bytes free while connected, largest piece %s; %s" % (*m.groups(), how)
 def bad(host, why):
     def f():
         for tries in range(1, 5):                           # badssl.com is often slow, for any computer
@@ -58,10 +58,12 @@ TESTS = {
     "expired": bad("expired.badssl.com", "expired"), "wrong_name": bad("wrong.host.badssl.com", "another name"),
     "self_signed": bad("self-signed.badssl.com", "known authority"), "untrusted": bad("untrusted-root.badssl.com", "known authority"),
     # These say why the encryption was refused; with a good one the modem gets as far as the certificate
-    "only_tls13": here("modern cipher", "-tls1_3"), "weak_rsa": here("modern cipher", "-tls1_2", "-cipher", "AES128-GCM-SHA256"),
-    "weak_cbc": here("modern cipher", "-tls1_2", "-cipher", "ECDHE-RSA-AES128-SHA256"),
-    "good_gcm": here("another name", "-tls1_2", "-cipher", "ECDHE-RSA-AES128-GCM-SHA256"),
-    "good_chacha": here("another name", "-tls1_2", "-cipher", "ECDHE-RSA-CHACHA20-POLY1305"),
+    "tls13_chacha": here("another name", "-tls1_3", "-ciphersuites", "TLS_CHACHA20_POLY1305_SHA256"),
+    "tls13_aes": here("another name", "-tls1_3", "-ciphersuites", "TLS_AES_128_GCM_SHA256"),
+    "tls12_chacha": here("another name", "-tls1_2", "-cipher", "ECDHE-RSA-CHACHA20-POLY1305"),
+    "tls12_aes": here("another name", "-tls1_2", "-cipher", "ECDHE-RSA-AES128-GCM-SHA256"),
+    "weak_rsa": here("outdated", "-tls1_2", "-cipher", "AES128-GCM-SHA256"),
+    "weak_cbc": here("outdated", "-tls1_2", "-cipher", "ECDHE-RSA-AES128-SHA256"),
 }
 words = sys.argv[2:]; failed = 0
 s.write(b"\x03"); time.sleep(1.2); s.write(b"+++"); time.sleep(1.3); s.write(b"\rATH\r"); time.sleep(0.5)      # from an earlier run

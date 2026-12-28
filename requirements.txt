@@ -1,0 +1,5 @@
+# For the tests, and for making certs.h and the signed updates
+asyncssh
+certifi
+cryptography
+pyserial

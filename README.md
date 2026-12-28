@@ -1,100 +1,129 @@
-# A small SSH client library
+# Chimera-HushWiFi
 
-An SSH 2 client for small processors, meant to be added to a WiFi modem's firmware so that a C64
-with any terminal program can log in to a Linux computer. It has no sockets, no heap and no
-modem commands: the firmware around it moves the bytes.
+**A WiFi modem for the Commodore 64, and other old computers, that speaks SSH and TLS 1.3.** It is
+firmware for the ESP8266, a WiFi chip that costs a few dollars. The modem does all the encryption,
+so any terminal program that can use a Hayes modem can log in to a Linux computer:
 
-    ssh/        the library: ssh.h is the whole interface
-    cli/        c64ssh, the same code as a command for a Mac or Linux computer
-    esp8266/    Chimera-HushWiFi (c64modem.ino), and a speed test over the serial cable (sshbench.ino)
-    tls/        a quick check of P-384 signatures for the modem's TLS, and its test
-    arm/        the same code on an emulated 32 bit microcontroller, to measure memory
-    test.py     the tests
+    ATDT ssh:pi@192.168.1.20
 
-The finished modem is **Chimera-HushWiFi**: see its [user guide](HUSHWIFI.md). This page is about the
-library inside it.
+    First connection to 192.168.1.20:22. Its key is
+    SHA256:RF6S9qwiJ6LxTy//HZBtZ73lc0wqHe1n2lY3a7eB/G4
+    Is that right (yes/no)? yes
+    Password:
+    CONNECT 19200
+    pi@raspberrypi:~ $
 
-## Try it
+*Hush* is for SSH.
 
-    ./build.sh                                  # fetches BearSSL and poly1305-donna the first time
-    build/host/c64ssh --keygen                  # prints a line for ~/.ssh/authorized_keys on the server
-    build/host/c64ssh user@host
+> **An early version.** It works on an ESP-01 with a computer in the C64's place. It has **not been
+> tested with a real C64 yet**, and nobody outside the project has reviewed its security.
 
-Without a key on the server it asks for the password. `c64ssh` keeps its key and the servers it
-knows in `~/.c64ssh`; it does not use `~/.ssh`.
+## Features
 
-## What it speaks
+- **SSH** to ordinary OpenSSH servers, with a password or with the modem's own key. A login takes
+  0.8 seconds.
+- **TLS 1.3**, and 1.2 for older servers, checked against the 113 authorities that Mozilla trusts.
+- **`AT$GET`** fetches a page or file over `https` with one command, following redirects.
+- **Plain connections** for BBSes, with telnet negotiation.
+- **Full speed at 19200 baud**, with nothing lost in long output. 300 to 115200 baud can be chosen.
+- **Signed updates over WiFi**: only firmware from its own maker is installed.
+- **It fits the smallest ESP8266 board**, the ESP-01 with 1MB of flash.
 
-| | |
+## Start here
+
+**[The user guide](HUSHWIFI.md)** has everything: what to buy, how to install, connecting a C64, the
+messages, and what to do when something goes wrong. In short:
+
+1. Build the firmware with `esp8266/build.sh` ([what that needs](HUSHWIFI.md#build-it-yourself)).
+2. Write `build/esp8266/out/c64modem.ino.bin` to the board with `esptool`
+   ([how](HUSHWIFI.md#install-the-firmware)).
+3. Open a terminal program at 19200 baud, type `AT$WIFI` and choose your network.
+4. `ATDT ssh:you@your-computer`
+
+**The chip works at 3.3V.** Never connect it straight to a C64: see
+[the wiring](HUSHWIFI.md#connect-it-to-a-c64).
+
+## Commands
+
+| Command | Does |
 |---|---|
-| Key exchange | curve25519-sha256, strict (protects against the Terrapin attack) |
-| Server key | ecdsa-sha2-nistp256 |
-| Cipher | chacha20-poly1305@openssh.com |
-| Login | a P-256 key, then a password |
-| Session | one shell or command, with a terminal; no forwarding, no file transfer |
+| `AT` | Answers `OK` |
+| `AT?` | Shows the commands |
+| `ATI` | Shows the version, the network, the signal and the free memory |
+| `AT$WIFI` | Chooses a network |
+| `ATDT ssh:user@host[:port]` | Logs in with SSH |
+| `ATDT tls:host[:port]` | Makes a TLS connection |
+| `ATDT host[:port]` | Makes a plain connection |
+| `AT$GET=https://host/page` | Fetches a page or file, also with `http://` |
+| `+++` | Back to commands without hanging up |
+| `ATO` | Goes on with the connection |
+| `ATH` | Hangs up |
+| `AT$KEY` | Shows the modem's public key, for `authorized_keys` |
+| `AT$HOSTS` | Lists the servers it knows |
+| `AT$FORGET=host:port` | Forgets a server |
+| `AT$BAUD=n` | Changes the speed, 300 to 115200 |
+| `ATE0`, `ATE1` | Does not show, or shows, the commands you type |
+| `AT$UPDATE=http://host/hushwifi.bin` | Installs new firmware over WiFi |
+| `AT$UPDATE` | Waits for new firmware on the cable |
+| `AT$FACTORY` | Erases the settings and keys |
 
-There is one choice of each, so a server must offer all of them. OpenSSH does by default from
-9.6, and in older versions whose distribution added strict key exchange. The server needs an
-ECDSA host key (`ssh-keygen -A` makes any that are missing).
+## What it does not do
 
-## What it needs
+- No incoming connections, and one connection at a time.
+- No file transfer or port forwarding over SSH.
+- No hardware flow control (RTS/CTS) yet.
+- **No ESP32 version yet.** The SSH and TLS libraries are plain C and should move easily; the modem
+  program itself uses the ESP8266's own libraries.
 
-Measured on an ESP8266 (an ESP-01 with 1MB of flash), logging in to a real OpenSSH server with a
-key and receiving 19KB. Its serial cable stood in for the network, so WiFi was **not** running:
+## What is in here
 
-| | 80MHz | 160MHz |
-|---|---|---|
-| Login, start to shell | 1.2 s | 0.7 s |
-| Longest single call | 0.52 s | 0.26 s |
-| Decrypting 19KB of output | 0.53 s | 0.51 s |
+    HUSHWIFI.md   the user guide
+    esp8266/      the modem's firmware, its tools and its tests
+    ssh/          a small SSH client library: see LIBRARY.md
+    tls/          a small TLS 1.3 client library, and a fast check of P-384 signatures
+    cli/          both libraries as commands for a Mac or Linux computer
+    arm/          the SSH library on an emulated microcontroller, to measure its memory
+    test.sh       runs the tests
 
-| | |
-|---|---|
-| State (`sizeof(ssh_client)`) | 4104 bytes, with 2KB receive and 1KB send buffers |
-| Stack, at the deepest point | 3748 bytes (3788 on an emulated Cortex-M3) |
-| Buffer for terminal output | the window: 2KB unless set otherwise |
-| Program, crypto and C library included | 38KB (Cortex-M3) |
-
-The ESP8266's ordinary stack is 4KB, too close for comfort: the test gives the client a stack of
-its own, the one that the Arduino core has for BearSSL. It has not run on an ESP32.
-
-Over WiFi, in Chimera-HushWiFi, the login takes 0.7 s from dialling to the shell at 160MHz, and
-28KB of memory stay free during a session. `esp8266/modemtest.py` tests a running modem over its
-serial port, against a temporary server on the computer, `esp8266/updatetest.py` its updates,
-`esp8266/tlstest.py` its TLS, against public web servers, and `esp8266/gettest.py` its `AT$GET`.
-
-`esp8266/build.sh sshbench` builds that test with the Arduino tools, and `esp8266/sshbench.py` is the
-computer's end of it.
-
-## Using it
-
-1. `ssh_init()` with a user name, callbacks and **at least 32 bytes of true randomness**. All the
-   security rests on that seed; the ESP8266's generator is only good with the radio on.
-2. Give received bytes to `ssh_input()`. If it takes fewer than offered, send what
-   `ssh_pending()` has and offer the rest again.
-3. Send what `ssh_pending()` gives, and report it with `ssh_sent()`.
-4. Terminal output arrives in the `data` callback. Report it with `ssh_consumed()` only once the
-   C64 has taken it: that is what makes a fast server wait for a 19200 baud line.
-5. Typed bytes go to `ssh_write()`, which may take only some of them.
-6. The `hostkey` callback decides whether to trust the server. Store the 32 byte SHA-256 the first
-   time, and refuse if it changes.
-
-The library has no clock: the caller must give up on a server that goes quiet during login.
-
-The line between the C64 and the modem is not encrypted, passwords included.
+The libraries have no sockets and no heap, so they can go into other firmware too.
+[LIBRARY.md](LIBRARY.md) describes them.
 
 ## Tests
 
-    ./build.sh san && ./build.sh arm
-    python3 -m venv venv && venv/bin/pip install asyncssh
-    venv/bin/python test.py                 # or some words of test names
+    ./test.sh            # everything that needs no modem
+    ./test.sh PORT       # a real modem on that serial port
 
-They need OpenSSH's `sshd` and `qemu-system-arm`. The server runs as you, on 127.0.0.1 only, with
-its own keys. Besides ordinary sessions the tests change bytes in transit, cut the line, forge key
-exchanges and send malformed packets, with the compiler's memory checks on. Nobody else has
-reviewed the code.
+The first one runs the SSH library against OpenSSH and the TLS library against OpenSSL, with the
+compiler's memory checks on. Most of it is hostile: bytes changed on the way, lines cut at any
+place, servers that skip their certificate or sign with the wrong key, and hundreds of randomly
+damaged messages. The second one covers logins, long output, web pages, public servers and
+updates that must be refused.
 
-`tls/p384.c` verifies P-384 signatures, which most web servers' certificates now need, in 0.29 s on
-the ESP8266 where BearSSL takes 1.7 s. It is fast because it does not hide its timing, so it is **only for
-checking public signatures**, never for anything secret. `tls/test384.py` compares it with the
-`cryptography` library.
+## Thanks
+
+This project stands on other people's work:
+
+- **Thomas Pornin** for [BearSSL](https://www.bearssl.org), whose cryptography and certificate checks
+  are inside the modem. Hardly any other library would fit.
+- **Andrew Moon** for [poly1305-donna](https://github.com/floodyberry/poly1305-donna).
+- **Daniel J. Bernstein** and his colleagues for Curve25519, ChaCha20 and Poly1305, which are fast even on
+  a chip like this one.
+- **Everyone behind the [Arduino core for the ESP8266](https://github.com/esp8266/Arduino)**, and
+  **Earle F. Philhower, III** in particular for bringing BearSSL to it, with the second stack that makes
+  this possible in so little memory.
+- **Mozilla** for its list of certificate authorities, and **Daniel Stenberg** and the curl project for
+  publishing it in a handy form.
+- **The OpenSSH and OpenSSL projects**, **Ron Frederick** for
+  [AsyncSSH](https://github.com/ronf/asyncssh) and the authors of Python's
+  [cryptography](https://cryptography.io), which the tests rely on.
+- **[badssl.com](https://badssl.com)** for a set of servers that are wrong in every useful way.
+- **The authors of the WiFi modems that came before** for the C64 and other old computers. None of their
+  code is used here, but they showed how useful such a modem is.
+
+Written by benb123 with Claude, Anthropic's AI model, as part of the Chimera-64 project.
+
+## Licence
+
+[MIT](LICENSE), except `esp8266/certs.h`, which is made from Mozilla's list and is under the
+[Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/). BearSSL (MIT) and poly1305-donna (MIT or
+public domain) are fetched when you build.

@@ -163,6 +163,7 @@ def t_parallel_sessions():
 # ---------------------------------------------------------------- the emulated microcontroller
 
 def t_microcontroller_memory():
+    if not os.path.exists(ELF) or not shutil.which("qemu-system-arm"): return "SKIPPED: it needs ./build.sh arm and qemu-system-arm"
     seed = os.urandom(32).hex(); key = open(path("clienthome/key")).read().strip()
     p = subprocess.run(["qemu-system-arm", "-M", "mps2-an385", "-display", "none", "-monitor", "none", "-icount", "shift=0",
                         "-serial", "tcp:127.0.0.1:%d" % REKEY, "-semihosting-config",

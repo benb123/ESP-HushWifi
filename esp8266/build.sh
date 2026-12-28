@@ -16,7 +16,7 @@ donna='deps/donna/poly1305-donna.h deps/donna/poly1305-donna-16.h'
 if [ "$name" = c64modem ]; then
     # TLS uses the BearSSL of the Arduino core, so SSH does too: one copy, its tables in flash
     cp esp8266/update_key.h esp8266/certs.h "$dir/"
-    cp ssh/ssh.h $donna tls/p384.c tls/p384.h tls/p384_table.h "$dir/src/"
+    cp ssh/ssh.h $donna tls/p384.c tls/p384.h tls/p384_table.h tls/ecdsa.c tls/tls13.c tls/tls13.h "$dir/src/"
     echo '#include <bearssl/bearssl.h>' > "$dir/src/bearssl.h"
     (echo '#define SSH_SYSTEM_BEARSSL'; cat ssh/ssh.c) > "$dir/src/ssh.c"
 else

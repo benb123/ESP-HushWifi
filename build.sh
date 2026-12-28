@@ -29,5 +29,8 @@ if [ "$kind" = arm ]; then
         ssh/ssh.c ssh/ecdsa256.c arm/main.c "$out/libdeps.a" -o "$out/c64ssh.elf" 2>&1 | grep -v 'not implemented and will always fail\|in function\|warning: _' || true
     "$(dirname "$CC")/arm-none-eabi-size" "$out/c64ssh.elf"
 else
-    $CC $FLAGS $WARN ssh/ssh.c ssh/ecdsa256.c cli/main.c "$out/libdeps.a" -o "$out/c64ssh"
+    $CC $FLAGS $WARN ssh/ssh.c ssh/ecdsa256.c cli/main.c "$out/libdeps.a" -o "$out/c64ssh" &
+    $CC $FLAGS $WARN -Itls tls/tls13.c tls/ecdsa.c tls/p384.c cli/tls13.c deps/bearssl/src/x509/x509_minimal.c \
+        deps/bearssl/src/x509/x509_decoder.c "$out/libdeps.a" -o "$out/tls13"
+    wait
 fi

@@ -16,12 +16,12 @@
 #include <WiFiClientSecure.h>
 #include <time.h>
 #include "src/ssh.h"
-#include "src/p384.h"
+#include "src/tls13.h"
 #include "update_key.h"
 #include "certs.h"
 
-#define VERSION "1.3"
-#define BUILD 4                 // goes up with every release: WiFi updates never go back
+#define VERSION "1.4"
+#define BUILD 5                 // goes up with every release: WiFi updates never go back
 #define TEXT2(x) #x
 #define TEXT(x) TEXT2(x)
 static const char buildMark[] __attribute__((used)) = "HUSHBUILD=" TEXT(BUILD);    // sign.py looks for this
@@ -33,6 +33,16 @@ make_stack_thunk(ssh_input);
 make_stack_thunk(ssh_pending);
 int thunk_ssh_check_signature(const uint8_t*, const uint8_t*, const uint8_t*);
 make_stack_thunk(ssh_check_signature);
+void thunk_tls13_init(tls13_client*, const tls13_config*, const uint8_t*);
+size_t thunk_tls13_input(tls13_client*, const uint8_t*, size_t);
+size_t thunk_tls13_write(tls13_client*, const uint8_t*, size_t);
+void thunk_tls13_sent(tls13_client*, size_t);
+void thunk_tls13_close(tls13_client*);
+make_stack_thunk(tls13_init);
+make_stack_thunk(tls13_input);
+make_stack_thunk(tls13_write);
+make_stack_thunk(tls13_sent);
+make_stack_thunk(tls13_close);
 int os_get_random(unsigned char* buf, size_t len);
 }
 
@@ -72,8 +82,14 @@ static void loadSettings() {
 enum { NONE, PLAIN, SSH };
 enum { COMMAND, HOSTKEY, PASSWORD, NETNAME, NETPASS };      // what a typed line is for
 static WiFiClient plainNet;
-static WiFiClientSecure* tls;                               // only while there is a TLS connection
+static WiFiClient* tls;                                     // only while there is a TLS connection
 static WiFiClient* net = &plainNet;
+// TLS needs this much in one piece. Any small thing in the wrong place would split the free
+// memory, so it is taken at the start and kept, except during a TLS 1.2 connection, whose
+// library takes its own.
+#define BIG 16720
+static uint8_t* big;
+static bool haveBig() { if (!big) big = (uint8_t*)malloc(BIG); return big; }
 static uint8_t kind, asking;
 static bool online;                                         // typed bytes go to the connection
 static bool telnet;
@@ -159,6 +175,7 @@ static void closeNet() {
     net = &plainNet;
     delete tls;
     tls = 0;
+    haveBig();
 }
 
 static void hangUp(const char* why) {
@@ -258,47 +275,6 @@ static size_t telnetIn(uint8_t* p, size_t n) {
 
 // ---------------------------------------------------------------- TLS
 
-// Takes the place of BearSSL's function of this name, for certificates and for the server's own
-// key. Most certificates today are signed on the curve P-384: BearSSL takes 1.7 seconds for each,
-// and some servers do not wait for three of them. This also needs less stack.
-extern "C" uint32_t br_ecdsa_i15_vrfy_asn1(const br_ec_impl* ec, const void* hash, size_t n, const br_ec_public_key* pk,
-                                           const void* sig, size_t len) {
-    uint8_t raw[112];
-    if (len > sizeof raw) return 0;
-    memcpy(raw, sig, len);
-    len = br_ecdsa_asn1_to_raw(raw, len);
-    if (!len) return 0;
-    if (pk->curve != BR_EC_secp384r1) return br_ecdsa_i15_vrfy_raw(ec, hash, n, pk, raw, len);
-    size_t k = len / 2;
-    if (!k || k > 48 || pk->qlen != 97) return 0;
-    uint8_t both[96];
-    memset(both, 0, sizeof both);
-    memcpy(both + 48 - k, raw, k);
-    memcpy(both + 96 - k, raw + k, k);
-    return p384_verify((const uint8_t*)hash, n, pk->q, both);
-}
-
-#ifdef PROFILE
-static br_rsa_pkcs1_vrfy rsaWas;
-static br_ecdsa_vrfy ecWas;
-static char prof[600];
-static uint32_t profStart;
-static void note(const char* what, int k, uint32_t us) {
-    size_t n = strlen(prof);
-    snprintf(prof + n, sizeof prof - n, "%lu ms: %s %d took %lu ms\r\n", millis() - profStart, what, k, (unsigned long)us / 1000);
-}
-static uint32_t rsaTimed(const unsigned char* x, size_t xl, const unsigned char* o, size_t hl, const br_rsa_public_key* pk, unsigned char* h) {
-    uint32_t t = micros(), r = rsaWas(x, xl, o, hl, pk, h);
-    note("RSA", pk->nlen * 8, micros() - t);
-    return r;
-}
-static uint32_t ecTimed(const br_ec_impl* i, const void* h, size_t hl, const br_ec_public_key* pk, const void* s, size_t sl) {
-    uint32_t t = micros(), r = ecWas(i, h, hl, pk, s, sl);
-    note("ECDSA curve", pk->curve, micros() - t);
-    return r;
-}
-#endif
-
 // The authorities are in flash; BearSSL asks for one by the hash of its name
 class Authorities : public BearSSL::CertStoreBase {
     br_x509_trust_anchor ta;
@@ -332,10 +308,6 @@ class Authorities : public BearSSL::CertStoreBase {
 public:
     void installCertStore(br_x509_minimal_context* c) override {
         br_x509_minimal_set_dynamic(c, this, find, done);
-#ifdef PROFILE
-        rsaWas = c->irsa; ecWas = c->iecdsa;
-        c->irsa = rsaTimed; c->iecdsa = ecTimed;
-#endif
     }
 };
 
@@ -345,46 +317,153 @@ static bool haveTime() {
     return time(0) >= CERTS_TIME;
 }
 
-static const char* startTls(const String& host, int port) {  // returns why not, or 0
-    static Authorities authorities;
+static Authorities authorities;
+static const char* tlsVersion = "";
+
+static const char* certificateError(int why) {
+    static char text[60];
+    switch (why) {
+    case BR_ERR_X509_NOT_TRUSTED: return "the server's certificate is not from a known authority";
+    case BR_ERR_X509_EXPIRED: return "the server's certificate has expired";
+    case BR_ERR_X509_BAD_SERVER_NAME: return "the server's certificate is for another name";
+    }
+    snprintf(text, sizeof text, "the server's certificate is not valid (%d)", why);
+    return text;
+}
+
+// TLS 1.3, with our own code: see tls13.h
+class Tls13 : public WiFiClient {
+    WiFiClient raw;
+    tls13_client* c = 0;
+    br_x509_minimal_context* x = 0;
+    bool send() {
+        const uint8_t* p;
+        while (size_t n = tls13_pending(c, &p)) {
+            n = raw.write(p, n);
+            if (!n) return false;
+            thunk_tls13_sent(c, n);
+        }
+        return true;
+    }
+    void pump() {                                           // until there is data, or nothing more came
+        const uint8_t* p;
+        while (c && !tls13_error(c) && !tls13_data(c, &p) && send() && raw.available())
+            raw.peekConsume(thunk_tls13_input(c, (const uint8_t*)raw.peekBuffer(), raw.peekAvailable()));
+        if (c) send();
+    }
+public:
+    ~Tls13() override { stop(); }
+    // Why not, "" for no answer, 0 for connected. old: try 1.2 instead
+    const char* open(const char* host, int port, bool& old) {
+        c = (tls13_client*)malloc(sizeof *c); x = (br_x509_minimal_context*)malloc(sizeof *x);
+        stack_thunk_add_ref();
+        if (!c || !x || !haveBig()) { drop(); return "not enough memory"; }
+        raw.setTimeout(8000);
+        if (!raw.connect(host, port)) { drop(); return ""; }
+        time_t now = time(0);
+        br_x509_minimal_init(x, &br_sha256_vtable, 0, 0);
+        authorities.installCertStore(x);
+        br_x509_minimal_set_rsa(x, br_rsa_i15_pkcs1_vrfy);
+        br_x509_minimal_set_ecdsa(x, &br_ec_all_m15, br_ecdsa_i15_vrfy_asn1);
+        br_x509_minimal_set_hash(x, br_sha256_ID, &br_sha256_vtable);
+        br_x509_minimal_set_hash(x, br_sha384_ID, &br_sha384_vtable);
+        br_x509_minimal_set_hash(x, br_sha512_ID, &br_sha512_vtable);
+        br_x509_minimal_set_time(x, 719528 + now / 86400, now % 86400);
+        tls13_config cfg = { host, &x->vtable, br_ecdsa_i15_vrfy_asn1, br_rsa_i15_pss_vrfy, big, TLS13_RECORD };
+        uint8_t seed[128];
+        randomSeed64(seed); randomSeed64(seed + 64);
+        thunk_tls13_init(c, &cfg, seed);
+        memset(seed, 0, sizeof seed);
+        const uint8_t* p;
+        uint32_t last = millis();
+        while (!tls13_ready(c) && !tls13_error(c) && millis() - last < 15000) {
+            if (raw.available()) last = millis();
+            else if (!raw.connected()) break;
+            pump();
+            delay(1);
+        }
+        int error = tls13_error(c), why = c->alert;
+        if (tls13_ready(c)) { free(x); x = 0; return 0; }
+        drop();
+        switch (error) {
+        case TLS13_OLD: old = true; return "";
+        case TLS13_CERTIFICATE: return certificateError(why);
+        case TLS13_SIGNATURE: return "the server does not have the key of its certificate";
+        case TLS13_DAMAGED: return "something was changed on its way here";
+        case TLS13_ALERT: { static char text[50]; snprintf(text, sizeof text, "the server refused, for reason %d", why); return text; }
+        case TLS13_OK: return "";
+        }
+        return "the server breaks the rules of TLS";
+    }
+    void drop() {                                           // gives everything back
+        if (!c && !x) return;
+        raw.stop();
+        if (c) tls13_wipe(c);
+        free(c); free(x);
+        c = 0; x = 0;
+        stack_thunk_del_ref();
+    }
+    void stop() override { if (c && tls13_ready(c)) { thunk_tls13_close(c); send(); } drop(); }
+    int available() override { const uint8_t* p; if (!c) return 0; pump(); return tls13_data(c, &p); }
+    uint8_t connected() override { return c && (available() || (!tls13_error(c) && raw.connected())); }
+    int read(uint8_t* to, size_t n) override {
+        const uint8_t* p;
+        size_t k = available();
+        if (k > n) k = n;
+        if (k) { tls13_data(c, &p); memcpy(to, p, k); tls13_consumed(c, k); }
+        return k;
+    }
+    int read() override { uint8_t b; return read(&b, 1) == 1 ? b : -1; }
+    size_t write(const uint8_t* p, size_t n) override {
+        size_t done = 0;
+        while (c && done < n && send()) {
+            size_t k = thunk_tls13_write(c, p + done, n - done);
+            if (!k) break;
+            done += k;
+        }
+        if (c) send();
+        return done;
+    }
+    size_t write(uint8_t b) override { return write(&b, 1); }
+    int availableForWrite() override { const uint8_t* p; return c && tls13_ready(c) && !tls13_pending(c, &p) && raw.availableForWrite() ? TLS13_WRITE : 0; }
+};
+
+static const char* startTls12(const String& host, int port) {
     static char text[80];
-    if (!haveTime()) return "the modem could not get the time from the internet";
-    tls = new WiFiClientSecure;
-    tls->setCertStore(&authorities);
-    tls->setSSLVersion(BR_TLS12, BR_TLS12);
+    free(big); big = 0;
+    WiFiClientSecure* t = new WiFiClientSecure;
+    net = tls = t;
+    t->setCertStore(&authorities);
+    t->setSSLVersion(BR_TLS12, BR_TLS12);
     // Without this the library also offers 3DES, CBC and key exchange without forward secrecy
     static const uint16_t ciphers[] = {
         BR_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256, BR_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
         BR_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
         BR_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, BR_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 };
-    if (!tls->setCiphers(ciphers, sizeof ciphers / sizeof *ciphers)) return "not enough memory";
-    tls->setBufferSizes(16384, 512);
-    tls->setTimeout(15000);
-    net = tls;
-#ifdef PROFILE
-    prof[0] = 0; profStart = millis();
-    IPAddress ip; WiFi.hostByName(host.c_str(), ip); note("DNS", 0, 0);
-    { WiFiClient x; uint32_t t = micros(); x.connect(ip, port); note("TCP", 0, micros() - t); x.stop(); }
-    int up = tls->connect(host.c_str(), port);
-    note("all", up, 0); note("stack", stack_thunk_get_max_usage(), 0);
-    say(String("\r\n") + prof);
-    if (up) return 0;
-#else
-    if (tls->connect(host.c_str(), port)) return 0;
-#endif
-    int error = tls->getLastSSLError(text, sizeof text);
+    if (!t->setCiphers(ciphers, sizeof ciphers / sizeof *ciphers)) return "not enough memory";
+    t->setBufferSizes(16384, 512);
+    t->setTimeout(15000);
+    if (t->connect(host.c_str(), port)) return 0;
+    int error = t->getLastSSLError(text, sizeof text);
     if (strstr(text, "received fatal alert")) {             // the number is then the server's reason
-        if (error == 40 || error == 70 || error == 71) return "the server has no TLS 1.2 with a modern cipher";
+        if (error == 40 || error == 70 || error == 71) return "the server has only outdated encryption";
         snprintf(text, sizeof text, "the server refused, for reason %d", error);
         return text;
     }
-    switch (error) {
-    case 0: return "";
-    case BR_ERR_X509_NOT_TRUSTED: return "the server's certificate is not from a known authority";
-    case BR_ERR_X509_EXPIRED: return "the server's certificate has expired";
-    case BR_ERR_X509_BAD_SERVER_NAME: return "the server's certificate is for another name";
-    default: return text;
-    }
+    return !error ? "" : error > BR_ERR_X509_OK && error <= BR_ERR_X509_NOT_TRUSTED ? certificateError(error) : text;
+}
+
+static const char* startTls(const String& host, int port) {  // returns why not, or 0
+    if (!haveTime()) return "the modem could not get the time from the internet";
+    bool old = false;
+    Tls13* t = new Tls13;
+    net = tls = t;
+    tlsVersion = "TLS 1.3";
+    const char* why = t->open(host.c_str(), port, old);
+    if (!old) return why;
+    closeNet();
+    tlsVersion = "TLS 1.2";
+    return startTls12(host, port);
 }
 
 // ---------------------------------------------------------------- dialling
@@ -768,6 +847,7 @@ static void command(String t) {
             : String(set().ssid[0] ? "not connected to " : "no network chosen: AT$WIFI") + set().ssid);
         say("\r\nFree memory: " + String(ESP.getFreeHeap()) + ", largest piece: " + String(ESP.getMaxFreeBlockSize())
             + ", last start: " + ESP.getResetReason() + "\r\n");
+        if (tls) say(String("Connected with ") + tlsVersion + ", most stack used " + stack_thunk_get_max_usage() + "\r\n");
     }
     else if (up == "$WIFI") {
         if (kind != NONE) { result("ERROR"); return; }
@@ -980,6 +1060,7 @@ void setup() {
     Serial.setRxBufferSize(1024);
     Serial.begin(19200);
     say("\r\n\r\nChimera-HushWiFi. AT? for help\r\n");
+    haveBig();
     loadSettings();
     if (set().baud != 19200) { Serial.flush(); Serial.updateBaudRate(set().baud); }
     result("OK");
