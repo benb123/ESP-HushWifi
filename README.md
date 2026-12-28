@@ -26,7 +26,8 @@ so any terminal program that can use a Hayes modem can log in to a Linux compute
 - **TLS 1.3**, and 1.2 for older servers, checked against the 113 authorities that Mozilla trusts.
 - **`AT$GET`** fetches a page or file over `https` with one command, following redirects.
 - **Plain connections** for BBSes, with telnet negotiation.
-- **Full speed at 19200 baud**, with nothing lost in long output. 300 to 115200 baud can be chosen.
+- **Full speed at 19200 baud**, with nothing lost in long output. 300 to 115200 baud can be chosen,
+  and a slow C64 can pause the modem with Control-S and Control-Q.
 - **Signed updates over WiFi**: only firmware from its own maker is installed.
 - **It fits the smallest ESP8266 board**, the ESP-01 with 1MB of flash.
 
@@ -63,6 +64,7 @@ messages, and what to do when something goes wrong. In short:
 | `AT$HOSTS` | Lists the servers it knows |
 | `AT$FORGET=host:port` | Forgets a server |
 | `AT$BAUD=n` | Changes the speed, 300 to 115200 |
+| `AT$FLOW=1`, `AT$FLOW=0` | Lets the C64 pause the modem with Control-S and Control-Q, or not |
 | `ATE0`, `ATE1` | Does not show, or shows, the commands you type |
 | `AT$UPDATE=http://host/hushwifi.bin` | Installs new firmware over WiFi |
 | `AT$UPDATE` | Waits for new firmware on the cable |
@@ -72,7 +74,7 @@ messages, and what to do when something goes wrong. In short:
 
 - No incoming connections, and one connection at a time.
 - No file transfer or port forwarding over SSH.
-- No hardware flow control (RTS/CTS) yet.
+- No hardware flow control (RTS/CTS) yet, only Control-S and Control-Q.
 - **No ESP32 version yet.** The SSH and TLS libraries are plain C and should move easily; the modem
   program itself uses the ESP8266's own libraries.
 

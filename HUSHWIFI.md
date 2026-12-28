@@ -239,8 +239,8 @@ C64 gets only the contents:
 **For programmers.** The contents start right after the line end of `CONNECT`, unchanged, every byte
 value included. Then come CR LF, `OK` and CR LF. Some servers do not tell the size in advance; the
 first line is then just `HTTP 200`. Any status outside 200 to 299 gives `HTTP 404`, for example, and
-`ERROR`, without contents. There is no flow control, so choose a [speed](#commands) that your
-program can keep up with. The whole command can be 249 characters long.
+`ERROR`, without contents. Choose a [speed](#commands) that your
+program can keep up with, or use [flow control](#flow-control). The whole command can be 249 characters long.
 
 ## Commands
 
@@ -263,12 +263,31 @@ Capital letters do not matter in commands. They do in user names and passwords.
 | `AT$HOSTS` | Lists the servers it knows, 12 at most |
 | `AT$FORGET=host:port` | Forgets a server |
 | `AT$BAUD=n` | Changes the speed, 300 to 115200. `OK` still comes at the old speed. Remembered |
+| `AT$FLOW=1`, `AT$FLOW=0` | [Flow control](#flow-control) on or off. Off at first. Remembered |
 | `ATE0`, `ATE1` | Does not show, or shows, the commands you type |
 | `AT$FACTORY` | Erases the network, its password, the key and the known servers |
 | `AT$UPDATE=http://...` | Installs new firmware over WiFi: see [Updates](#updates) |
 | `AT$UPDATE` | Waits for new firmware on the cable, as in programming mode. Restart the board to cancel |
 
 Control-C cancels a question, a login or `AT$GET`.
+
+### Flow control
+
+A C64 that saves to disk or scrolls a long text may lose characters. If your terminal program knows
+**XON/XOFF** flow control, also called software flow control, type this on the modem and turn it on
+in the program too:
+
+    AT$FLOW=1
+
+The program then sends Control-S when it needs a pause and Control-Q to go on. Nothing is lost: the
+modem makes the server wait. You can also press the keys yourself, to stop a long text.
+
+- **For programmers:** up to 16 bytes may still come after a Control-S. The modem never sends these two
+  codes itself, so what it sends can be anything.
+- **Turn it off for uploads of binary files** and for protocols such as XMODEM. The modem takes both
+  codes out of what the C64 sends, so they do not reach the server either. Editors such as `nano`
+  use them.
+- **If the screen stays silent**, press Control-Q. When no connection is open, Return works too.
 
 ## Messages
 
@@ -278,7 +297,7 @@ Control-C cancels a question, a login or `AT$GET`.
 | `CONNECT n` | Connected; `n` is the speed between the C64 and the modem |
 | `NO CARRIER` | The connection has ended, or was refused for the reason shown above it |
 | `NO ANSWER` | No server answers at that address and port |
-| `NO DIALTONE` | The modem is not on a WiFi network |
+| `NO DIALTONE` | The modem is not on a WiFi network, also not after waiting 10 seconds |
 | `ERROR` | The command is wrong, or it failed |
 
 ## Updates
@@ -348,7 +367,8 @@ suspect the network you are on.
 there may be no TLS on that port.
 
 **Characters are lost in long output.** The modem sends at full speed and cannot see when the C64 is
-busy. Choose a lower speed with `AT$BAUD`.
+busy. Turn on [flow control](#flow-control) if your terminal program has it, or choose a lower speed
+with `AT$BAUD`.
 
 **The screen is full of codes like `[0;32m`.** The terminal program does not understand VT100.
 Try a different one, or type `export TERM=dumb` on the server.
@@ -386,7 +406,8 @@ For a server on the internet, use a key, and an account that can do no harm.
 - One choice of each cryptographic method in SSH, so very old or unusual servers do not work.
 - TLS 1.3 and 1.2 only, and of 1.2 only the modern ciphers (forward secrecy, with ChaCha20 or AES-GCM).
 - `AT$GET` only fetches: no forms, no log-ins, no cookies.
-- No hardware flow control (RTS/CTS) yet, so the C64 has to keep up with the chosen speed.
+- No hardware flow control (RTS/CTS) yet, only [Control-S and Control-Q](#flow-control). Without either, the
+  C64 has to keep up with the chosen speed.
 - The screen size told to the server is always 80 by 24.
 
 ## Build it yourself

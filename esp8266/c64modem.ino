@@ -20,8 +20,8 @@
 #include "update_key.h"
 #include "certs.h"
 
-#define VERSION "1.5"
-#define BUILD 6                 // goes up with every release: WiFi updates never go back
+#define VERSION "1.6"
+#define BUILD 7                 // goes up with every release: WiFi updates never go back
 #define TEXT2(x) #x
 #define TEXT(x) TEXT2(x)
 static const char buildMark[] __attribute__((used)) = "HUSHBUILD=" TEXT(BUILD);    // sign.py looks for this
@@ -53,11 +53,12 @@ int os_get_random(unsigned char* buf, size_t len);
 #define HOST_NAME 48
 struct Settings {
     uint32_t magic, crc, baud;
-    uint8_t echo, haveKey;
+    uint8_t flags, haveKey;                                 // flags: ECHO and FLOW
     char ssid[33], pass[65];
     uint8_t key[32], seed[32];
     struct { char name[HOST_NAME]; uint8_t sha[32]; } hosts[HOSTS];
 };
+enum { ECHO_ = 1, FLOW = 2 };
 static Settings& set() { return *(Settings*)EEPROM.getDataPtr(); }
 
 static uint32_t checksum() {
@@ -74,7 +75,7 @@ static void loadSettings() {
     EEPROM.begin(sizeof(Settings));
     if (set().magic == MAGIC && set().crc == checksum()) return;
     memset(&set(), 0, sizeof(Settings));
-    set().magic = MAGIC; set().baud = 19200; set().echo = 1;
+    set().magic = MAGIC; set().baud = 19200; set().flags = ECHO_;
 }
 
 // ---------------------------------------------------------------- state
@@ -116,14 +117,55 @@ static bool ringPut(const uint8_t* p, size_t n) {
     while (n--) ring[(ringAt + ringLen++) % sizeof ring] = *p++;
     return true;
 }
+// Everything typed comes through here. With AT$FLOW=1 the C64 stops our output with Control-S and
+// starts it again with Control-Q; these are taken out here, before anything can wait behind them.
+static uint8_t typed[256];
+static uint16_t typedAt, typedLen;
+static bool paused;
+static void takeTyped() {
+    while (typedLen < sizeof typed && Serial.available()) {
+        uint8_t c = Serial.read();
+        if (set().flags & FLOW) {
+            if (c == 19) { paused = true; continue; }
+            if (c == 17) { paused = false; continue; }
+            // A C64 that was reset meanwhile does not know that it has to say Control-Q
+            if (!online && (c == '\r' || c == 3)) paused = false;
+        }
+        typed[(typedAt + typedLen++) % sizeof typed] = c;
+    }
+}
+static int typedPeek() { takeTyped(); return typedLen ? typed[typedAt] : -1; }
+static int typedRead() {
+    int c = typedPeek();
+    if (c >= 0) { typedAt = (typedAt + 1) % sizeof typed; typedLen--; }
+    return c;
+}
+// How many bytes may go into the chip's queue of 128. What is in it cannot be stopped any more, so
+// with flow control it is kept short.
+static size_t roomForC64() {
+    int n = Serial.availableForWrite() - (set().flags & FLOW ? 112 : 1);
+    return n > 0 && !paused ? n : 0;
+}
+
 // At a low speed a long text takes seconds. Serial.write() would wait without a break, until the
 // chip's watchdog thinks that the program hangs and restarts it; this lets the rest run.
 static void put(uint8_t c) {
-    while (Serial.availableForWrite() < 2) delay(1);
+    while (!roomForC64()) { takeTyped(); delay(1); }
     Serial.write(c);
 }
 static void say(const String& t) { for (size_t i = 0; i < t.length(); i++) put(t[i]); }
 static void result(const char* t) { say(String("\r\n") + t + "\r\n"); }
+
+// Just switched on, or after a short loss of the signal, the chip joins again by itself
+static bool haveWifi() {
+    for (int i = 0; i < 100 && set().ssid[0] && WiFi.status() != WL_CONNECTED; i++) {
+        if (typedPeek() == 3) { typedRead(); break; }
+        delay(100);
+    }
+    if (WiFi.status() == WL_CONNECTED) return true;
+    result("NO DIALTONE");
+    return false;
+}
 
 // ---------------------------------------------------------------- SSH
 
@@ -495,7 +537,7 @@ static bool connectTo(const String& host, int port, bool web) {     // says so i
 static void dial(String to) {
     if (kind != NONE) { result("ERROR"); return; }
     to.trim();
-    if (WiFi.status() != WL_CONNECTED) { result("NO DIALTONE"); return; }   // no WiFi
+    if (!haveWifi()) return;
     String low = to;
     low.toLowerCase();
     bool secure = low.startsWith("ssh:"), web = low.startsWith("tls:");
@@ -532,7 +574,7 @@ static void dial(String to) {
 
 static bool stopped, late, ended;                           // by Control-C, by 15 seconds of silence, by the server
 static bool mayGoOn() {
-    while (Serial.available()) if (Serial.read() == 3) stopped = true;
+    while (typedPeek() >= 0) if (typedRead() == 3) stopped = true;
     return !stopped;
 }
 
@@ -564,7 +606,7 @@ static bool pass(uint32_t n, bool toTheEnd) {               // from the server t
     while (toTheEnd || n--) {
         int c = nextByte();
         if (c < 0) return toTheEnd && !stopped && !late;
-        while (Serial.availableForWrite() < 2) { if (!mayGoOn()) return false; delay(1); }
+        while (!roomForC64()) { if (!mayGoOn()) return false; delay(1); }
         put(c);
     }
     return true;
@@ -583,7 +625,7 @@ static bool passChunks() {
 static void get(String url) {
     char text[300];                                         // a header line
     if (kind != NONE) { result("ERROR"); return; }
-    if (WiFi.status() != WL_CONNECTED) { result("NO DIALTONE"); return; }
+    if (!haveWifi()) return;
     if (url.indexOf("://") < 0) url = "https://" + url;
     bool wasWeb = false;
     stopped = late = ended = false;
@@ -713,6 +755,8 @@ static const char help[] PROGMEM =
     "\r\n                   for authorized_keys"
     "\r\nAT$HOSTS AT$FORGET=host:port"
     "\r\nAT$BAUD=19200      300 to 115200"
+    "\r\nAT$FLOW=1          Control-S and Control-Q"
+    "\r\n                   pause the modem; 0: off"
     "\r\nAT$UPDATE=http://host/hushwifi.bin"
     "\r\nATE0 ATE1 ATI AT$FACTORY\r\n";
 
@@ -793,7 +837,7 @@ static const char* fetchFirmware(String url) {              // returns why not, 
             done += k;
             last = millis();
         } else if (!net->connected() || millis() - last > 10000) break;
-        if (Serial.peek() == 3) { Serial.read(); break; }
+        if (typedPeek() == 3) { typedRead(); break; }
         yield();
     }
     refusal = "it is damaged";
@@ -803,7 +847,7 @@ static const char* fetchFirmware(String url) {              // returns why not, 
 
 static void updateOverWifi(const String& url) {
     if (kind != NONE) { result("ERROR"); return; }
-    if (WiFi.status() != WL_CONNECTED) { result("NO DIALTONE"); return; }
+    if (!haveWifi()) return;
     say("\r\nFetching");
     stack_thunk_add_ref();
     const char* why = fetchFirmware(url);
@@ -845,14 +889,15 @@ static void command(String t) {
         result(("CONNECT " + String(set().baud)).c_str());
         return;
     }
-    else if (up == "E0" || up == "E1") { set().echo = up == "E1"; ok = save(); }
+    else if (up == "E0" || up == "E1") { set().flags = (set().flags & ~ECHO_) | (up == "E1" ? ECHO_ : 0); ok = save(); }
     else if (up == "I" || up == "I0") {
         say("\r\nChimera-HushWiFi " VERSION "\r\nWiFi: ");
         (void)*(volatile const char*)buildMark;
         say(WiFi.status() == WL_CONNECTED ? WiFi.SSID() + ", " + WiFi.localIP().toString() + ", " + WiFi.RSSI() + " dBm"
             : String(set().ssid[0] ? "not connected to " : "no network chosen: AT$WIFI") + set().ssid);
         say("\r\nFree memory: " + String(ESP.getFreeHeap()) + ", largest piece: " + String(ESP.getMaxFreeBlockSize())
-            + ", last start: " + ESP.getResetReason() + "\r\n");
+            + ", last start: " + ESP.getResetReason() + "\r\nSpeed: " + set().baud + ", flow control: "
+            + (set().flags & FLOW ? "Control-S and Control-Q" : "none") + "\r\n");
         if (tls) say(String("Connected with ") + tlsVersion + ", most stack used " + stack_thunk_get_max_usage() + "\r\n");
     }
     else if (up == "$WIFI") {
@@ -879,6 +924,11 @@ static void command(String t) {
         }
     }
     else if (up.startsWith("$GET=")) { get(arg); return; }
+    else if (up == "$FLOW=0" || up == "$FLOW=1") {
+        set().flags = (set().flags & ~FLOW) | (up == "$FLOW=1" ? FLOW : 0);
+        paused = false;
+        ok = save();
+    }
     else if (up == "$KEY") { showKey(); return; }
     else if (up == "$HOSTS") {
         for (int i = 0; i < HOSTS; i++) if (set().hosts[i].name[0]) {
@@ -900,7 +950,7 @@ static void command(String t) {
         if (kind != NONE) { result("ERROR"); return; }
         uint32_t baud = set().baud;
         memset(&set(), 0, sizeof(Settings));
-        set().magic = MAGIC; set().baud = baud; set().echo = 1;
+        set().magic = MAGIC; set().baud = baud; set().flags = ECHO_;
         ok = save();
         WiFi.disconnect();
     }
@@ -949,7 +999,7 @@ static void typedLine() {
 }
 
 static void typedInLine(uint8_t c) {
-    bool echo = asking == HOSTKEY || asking == NETNAME || (asking == COMMAND && set().echo);
+    bool echo = asking == HOSTKEY || asking == NETNAME || (asking == COMMAND && (set().flags & ECHO_));
     if (c == 3 && asking != COMMAND) {                      // Control-C leaves a question
         if (kind != NONE) hangUp("NO CARRIER"); else { asking = COMMAND; lineLen = 0; result("ERROR"); }
     } else if (c == '\r') {
@@ -982,7 +1032,7 @@ static size_t toConnection(const uint8_t* p, size_t n) {
 static void typedOnline() {
     if (heldAt == heldLen) {
         heldAt = heldLen = 0;
-        while (heldLen < sizeof held && Serial.available()) held[heldLen++] = Serial.read();
+        while (heldLen < sizeof held && typedPeek() >= 0) held[heldLen++] = typedRead();
         if (heldLen) {
             // +++ with a second of silence on both sides
             uint32_t now = millis();
@@ -995,7 +1045,7 @@ static void typedOnline() {
         }
     }
     if (heldAt < heldLen) heldAt += toConnection(held + heldAt, heldLen - heldAt);
-    if (plus == 3 && millis() - lastTyped > 1000) { plus = 0; online = false; lineLen = 0; result("OK"); }
+    if (plus == 3 && millis() - lastTyped > 1000) { plus = 0; online = paused = false; lineLen = 0; result("OK"); }
 }
 
 static void sendPending() {
@@ -1012,7 +1062,7 @@ static void sendPending() {
 
 static void toC64() {
     // While not online only messages go out; the session's data waits
-    size_t n = Serial.availableForWrite(), have = online ? ringLen : ringText;
+    size_t n = roomForC64(), have = online ? ringLen : ringText;
     if (n > have) n = have;
     if (n > sizeof ring - ringAt) n = sizeof ring - ringAt;
     if (!n) return;
@@ -1065,9 +1115,9 @@ static void serveConnection() {
 void setup() {
     Serial.setRxBufferSize(1024);
     Serial.begin(19200);
-    say("\r\n\r\nChimera-HushWiFi. AT? for help\r\n");
     haveBig();
-    loadSettings();
+    loadSettings();                                         // before the first say(), which looks at them
+    say("\r\n\r\nChimera-HushWiFi. AT? for help\r\n");
     if (set().baud != 19200) { Serial.flush(); Serial.updateBaudRate(set().baud); }
     result("OK");
     Serial.flush();
@@ -1075,10 +1125,11 @@ void setup() {
 }
 
 void loop() {
+    takeTyped();
     if (kind != NONE) serveConnection();
     toC64();
     if (online) typedOnline();
     // While a login is under way only its questions take typed lines
-    else if (Serial.available() && (kind == NONE || asking != COMMAND || kind == PLAIN || shellOpen)) typedInLine(Serial.read());
-    else if (kind == SSH && !online && !shellOpen && Serial.peek() == 3) { Serial.read(); hangUp("NO CARRIER"); }
+    else if (typedPeek() >= 0 && (kind == NONE || asking != COMMAND || kind == PLAIN || shellOpen)) typedInLine(typedRead());
+    else if (kind == SSH && !online && !shellOpen && typedPeek() == 3) { typedRead(); hangUp("NO CARRIER"); }
 }
