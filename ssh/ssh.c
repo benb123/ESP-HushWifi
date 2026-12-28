@@ -380,6 +380,11 @@ int ssh_public_blob(const uint8_t key[32], uint8_t b[SSH_KEY_BLOB]) {
     return publicPoint(key, b + 39);
 }
 
+int ssh_check_signature(const uint8_t point[65], const uint8_t digest[32], const uint8_t sig[64]) {
+    br_ec_public_key pk = { BR_EC_secp256r1, (unsigned char*)point, 65 };
+    return ssh_p256_verify(&br_ec_p256_m15, digest, 32, &pk, sig, 64) == 1;
+}
+
 int ssh_make_key(const void* seed, size_t seedLen, uint8_t key[32]) {
     br_hmac_drbg_context rng;
     if (seedLen < 32) return 0;

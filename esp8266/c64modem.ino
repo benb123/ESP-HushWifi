@@ -10,13 +10,23 @@
 #include <ESP8266WiFi.h>
 #include <EEPROM.h>
 #include <StackThunk.h>
+#include <Updater.h>
 #include "src/ssh.h"
+#include "update_key.h"
+
+#define VERSION "1.1"
+#define BUILD 2                 // goes up with every release: WiFi updates never go back
+#define TEXT2(x) #x
+#define TEXT(x) TEXT2(x)
+static const char buildMark[] __attribute__((used)) = "HUSHBUILD=" TEXT(BUILD);    // sign.py looks for this
 
 extern "C" {
 size_t thunk_ssh_input(ssh_client*, const uint8_t*, size_t);
 size_t thunk_ssh_pending(ssh_client*, const uint8_t**);
 make_stack_thunk(ssh_input);
 make_stack_thunk(ssh_pending);
+int thunk_ssh_check_signature(const uint8_t*, const uint8_t*, const uint8_t*);
+make_stack_thunk(ssh_check_signature);
 int os_get_random(unsigned char* buf, size_t len);
 }
 
@@ -321,7 +331,108 @@ static const char help[] PROGMEM =
     "\r\n                   for authorized_keys"
     "\r\nAT$HOSTS AT$FORGET=host:port"
     "\r\nAT$BAUD=19200      300 to 115200"
+    "\r\nAT$UPDATE=http://host/hushwifi.bin"
     "\r\nATE0 ATE1 ATI AT$FACTORY\r\n";
+
+// ---------------------------------------------------------------- new firmware over WiFi
+
+// The updater writes the file beside the running firmware, reads it back from flash and asks
+// here whether to install it. Only firmware signed with our key gets a yes, so it does not
+// matter who else could have changed the file on its way.
+class FirmwareHash : public UpdaterHashClass {
+    br_sha256_context c;
+    uint8_t out[32];
+public:
+    void begin() override { br_sha256_init(&c); }
+    void add(const void* p, uint32_t n) override { br_sha256_update(&c, p, n); yield(); }
+    void end() override { br_sha256_out(&c, out); }
+    int len() override { return 32; }
+    const void* hash() override { return out; }
+    const unsigned char* oid() override { return 0; }
+};
+static const char* refusal;
+class FirmwareCheck : public UpdaterVerifyClass {
+public:
+    uint32_t length() override { return 68; }               // build number and signature
+    bool verify(UpdaterHashClass* h, const void* sig, uint32_t n) override {
+        const uint8_t* p = (const uint8_t*)sig;
+        uint8_t digest[32];
+        br_sha256_context c;
+        if (n != 68) return false;
+        br_sha256_init(&c);
+        br_sha256_update(&c, h->hash(), 32);
+        br_sha256_update(&c, "HushWiFi update 1", 17);
+        br_sha256_update(&c, p, 4);
+        br_sha256_out(&c, digest);
+        refusal = "it is not signed by the maker of this modem";
+        if (!thunk_ssh_check_signature(UPDATE_KEY, digest, p + 4)) return false;
+        refusal = "it is older than what is here";
+        if (((uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | p[2] << 8 | p[3]) < BUILD) return false;
+        refusal = 0;
+        return true;
+    }
+};
+
+static const char* fetchFirmware(String url) {              // returns why not, or 0
+    static FirmwareHash hash;
+    static FirmwareCheck check;
+    if (!url.startsWith("http://")) return "say AT$UPDATE=http://host/file";
+    url = url.substring(7);
+    int slash = url.indexOf('/');
+    if (slash < 1) return "say AT$UPDATE=http://host/file";
+    String host = url.substring(0, slash), file = url.substring(slash);
+    int port = 80, c = host.indexOf(':');
+    if (c >= 0) { port = host.substring(c + 1).toInt(); host = host.substring(0, c); }
+    net.setTimeout(8000);
+    if (!net.connect(host.c_str(), port)) return "no answer";
+    net.print("GET " + file + " HTTP/1.0\r\nHost: " + host + "\r\nConnection: close\r\n\r\n");
+    String h = net.readStringUntil('\n');
+    if (h.indexOf(" 200") < 0) return "the server does not have that file";
+    long size = 0;
+    for (int i = 0; i < 40; i++) {
+        h = net.readStringUntil('\n');
+        h.trim();
+        if (!h.length()) break;
+        h.toLowerCase();
+        if (h.startsWith("content-length:")) size = h.substring(15).toInt();
+    }
+    if (size < 100000 || size > 1000000) return "that is not firmware";
+    Update.installSignature(&hash, &check);
+    if (!Update.begin(size)) return Update.getError() == UPDATE_ERROR_BOOTSTRAP
+        ? "unplug the modem and plug it in again first" : "no room for it";
+    long done = 0;
+    uint32_t last = millis();
+    while (done < size) {
+        int k = net.available();
+        if (k > 0) {
+            k = net.read(in, min(min((long)k, (long)sizeof in), size - done));
+            if (k <= 0 || Update.write(in, k) != (size_t)k) break;
+            if (done / 20000 != (done + k) / 20000) say(".");
+            done += k;
+            last = millis();
+        } else if (!net.connected() || millis() - last > 10000) break;
+        if (Serial.peek() == 3) { Serial.read(); break; }
+        yield();
+    }
+    refusal = "it is damaged";
+    if (done < size) { Update.end(); return "the download was cut off"; }      // gives up what was written
+    return Update.end() ? 0 : refusal ? refusal : "it is damaged";
+}
+
+static void updateOverWifi(const String& url) {
+    if (kind != NONE) { result("ERROR"); return; }
+    if (WiFi.status() != WL_CONNECTED) { result("NO DIALTONE"); return; }
+    say("\r\nFetching");
+    stack_thunk_add_ref();
+    const char* why = fetchFirmware(url);
+    stack_thunk_del_ref();
+    net.stop();
+    if (why) { say(String("\r\nNot updated: ") + why); result("ERROR"); return; }
+    say("\r\nInstalling, about 10 seconds. Do not switch off!");
+    result("OK");
+    Serial.flush();
+    ESP.restart();
+}
 
 static bool copyText(char* to, size_t size, const String& from) {
     if (from.length() >= size) return false;
@@ -354,7 +465,8 @@ static void command(String t) {
     }
     else if (up == "E0" || up == "E1") { set().echo = up == "E1"; ok = save(); }
     else if (up == "I" || up == "I0") {
-        say("\r\nChimera-HushWiFi 1.0\r\nWiFi: ");
+        say("\r\nChimera-HushWiFi " VERSION "\r\nWiFi: ");
+        (void)*(volatile const char*)buildMark;
         say(WiFi.status() == WL_CONNECTED ? WiFi.SSID() + ", " + WiFi.localIP().toString() + ", " + WiFi.RSSI() + " dBm"
             : String(set().ssid[0] ? "not connected to " : "no network chosen: AT$WIFI") + set().ssid);
         say("\r\nFree memory: " + String(ESP.getFreeHeap()) + ", last start: " + ESP.getResetReason() + "\r\n");
@@ -407,6 +519,7 @@ static void command(String t) {
         ok = save();
         WiFi.disconnect();
     }
+    else if (up.startsWith("$UPDATE=")) { updateOverWifi(arg); return; }
     else if (up == "$UPDATE") {                             // wait for new firmware on the serial port
         result("OK");
         Serial.flush();

@@ -110,6 +110,8 @@ int ssh_closed(const ssh_client* s);                       // send ssh_pending()
 
 // Client keys: 32 random bytes in, a private key and its public key out.
 int ssh_make_key(const void* seed, size_t seedLen, uint8_t key[32]);
+// Is this (r, s: 32 bytes each) the signature of a SHA-256 by the owner of this P-256 point?
+int ssh_check_signature(const uint8_t point[65], const uint8_t sha256[32], const uint8_t sig[64]);
 #define SSH_KEY_BLOB 104
 int ssh_public_blob(const uint8_t key[32], uint8_t blob[SSH_KEY_BLOB]);  // base64 it for authorized_keys
 

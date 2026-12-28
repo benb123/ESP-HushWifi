@@ -19,7 +19,7 @@ project, but does not need a Chimera-64.
 [Join your WiFi](#join-your-wifi) · [Log in with SSH](#log-in-with-ssh) ·
 [Log in without a password](#log-in-without-a-password) · [Connect to a C64](#connect-it-to-a-c64) ·
 [Plain connections](#plain-connections) · [Commands](#commands) · [Messages](#messages) ·
-[Problems](#when-something-goes-wrong) · [Security](#how-safe-is-it) · [Limits](#limits) ·
+[Updates](#updates) · [Problems](#when-something-goes-wrong) · [Security](#how-safe-is-it) · [Limits](#limits) ·
 [Build it yourself](#build-it-yourself)
 
 ## What you need
@@ -207,7 +207,8 @@ Capital letters do not matter in commands. They do in user names and passwords.
 | `AT$BAUD=n` | Changes the speed, 300 to 115200. `OK` still comes at the old speed. Remembered |
 | `ATE0`, `ATE1` | Does not show, or shows, the commands you type |
 | `AT$FACTORY` | Erases the network, its password, the key and the known servers |
-| `AT$UPDATE` | Waits for new firmware, as in programming mode. Restart the board to cancel |
+| `AT$UPDATE=http://...` | Installs new firmware over WiFi: see [Updates](#updates) |
+| `AT$UPDATE` | Waits for new firmware on the cable, as in programming mode. Restart the board to cancel |
 
 Control-C cancels a question or a login.
 
@@ -221,6 +222,31 @@ Control-C cancels a question or a login.
 | `NO ANSWER` | No server answers at that address and port |
 | `NO DIALTONE` | The modem is not on a WiFi network |
 | `ERROR` | The command is wrong, or it failed |
+
+## Updates
+
+The modem can fetch new firmware over WiFi, so it does not have to come out of the C64. Put the
+signed file, `hushwifi.bin`, on any computer in your network. In its folder, start a small web
+server:
+
+    python3 -m http.server 8000
+
+Then type this on the modem, with that computer's address:
+
+    AT$UPDATE=http://192.168.1.20:8000/hushwifi.bin
+
+It takes about 20 seconds in all, and the modem restarts by itself. The network, the key and the
+known servers are kept.
+
+**It only installs firmware signed by whoever made the firmware it is running now,** and never an
+older version. So it does not matter that the file comes over plain `http`: a changed file is
+refused. A download that is cut off changes nothing.
+
+**Do not switch it off while it says `Installing`.** That is the one moment, a few seconds long,
+when losing power would leave it without working firmware. The cable can then still repair it.
+
+`Not updated: ...` tells you why it refused. If it says to unplug the modem first, do that and
+repeat the command; this can happen after flashing over the cable.
 
 ## When something goes wrong
 
@@ -292,7 +318,16 @@ On Linux, first say where the tool is: `export ARDUINO_CLI=$(which arduino-cli)`
 downloads the two cryptography libraries. The firmware is then
 `build/esp8266/out/c64modem.ino.bin`.
 
-To update a modem that already runs this firmware, without touching GPIO0:
+**For updates over WiFi,** make your own signing key once, before the first build:
+
+    python3 esp8266/sign.py --keygen
+
+The build then also makes the signed `build/esp8266/out/hushwifi.bin`. Put the first one on over the
+cable, as a modem with someone else's firmware will refuse yours. Keep `~/.hushwifi/signing.pem`
+safe and private: anyone who has it can put firmware on your modems, and without it you need the
+cable. For each new version, raise `VERSION` and `BUILD` in `c64modem.ino`.
+
+To update over the cable a modem that already runs this firmware, without touching GPIO0:
 
     python3 esp8266/flash.py PORT build/esp8266/out/c64modem.ino.bin
 
