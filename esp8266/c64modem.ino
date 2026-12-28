@@ -3,6 +3,7 @@
 //   AT$WIFI                    choose a network and type its password
 //   ATDT host:port             a plain connection (port 23: telnet)
 //   ATDT ssh:user@host[:port]  a login on another computer
+//   ATDT tls:host:port         an encrypted connection, as for https
 //   AT?                        all the commands
 //
 // The library in ssh/ does the SSH part. Its callbacks run on a separate stack, where nothing
@@ -11,11 +12,15 @@
 #include <EEPROM.h>
 #include <StackThunk.h>
 #include <Updater.h>
+#include <WiFiClientSecure.h>
+#include <time.h>
 #include "src/ssh.h"
+#include "src/p384.h"
 #include "update_key.h"
+#include "certs.h"
 
-#define VERSION "1.1"
-#define BUILD 2                 // goes up with every release: WiFi updates never go back
+#define VERSION "1.2"
+#define BUILD 3                 // goes up with every release: WiFi updates never go back
 #define TEXT2(x) #x
 #define TEXT(x) TEXT2(x)
 static const char buildMark[] __attribute__((used)) = "HUSHBUILD=" TEXT(BUILD);    // sign.py looks for this
@@ -65,7 +70,9 @@ static void loadSettings() {
 
 enum { NONE, PLAIN, SSH };
 enum { COMMAND, HOSTKEY, PASSWORD, NETNAME, NETPASS };      // what a typed line is for
-static WiFiClient net;
+static WiFiClient plainNet;
+static WiFiClientSecure* tls;                               // only while there is a TLS connection
+static WiFiClient* net = &plainNet;
 static uint8_t kind, asking;
 static bool online;                                         // typed bytes go to the connection
 static bool telnet;
@@ -82,6 +89,7 @@ static uint16_t inAt, inLen;
 static char line[160];
 static uint8_t lineLen;
 
+static uint8_t held[64], heldLen, heldAt;                   // typed, not sent yet
 static uint8_t plus;                                        // the +++ escape
 static uint32_t lastTyped;
 static uint8_t telnetState, telnetVerb;
@@ -145,16 +153,23 @@ static int findHost() {
     return -1;
 }
 
+static void closeNet() {
+    net->stop();
+    net = &plainNet;
+    delete tls;
+    tls = 0;
+}
+
 static void hangUp(const char* why) {
     if (kind == SSH) {
         ssh_close(ssh);
         const uint8_t* p;
         size_t n = ssh_pending(ssh, &p);
-        if (n && net.connected()) net.write(p, n);
+        if (n && net->connected()) net->write(p, n);
         ssh_wipe(ssh); free(ssh); ssh = 0;
         stack_thunk_del_ref();
     }
-    net.stop();
+    closeNet();
     kind = NONE; online = false; asking = COMMAND; plus = 0;
     ringLen = ringText = inAt = inLen = lineLen = 0;
     wantHostKey = wantPassword = shellOpen = false;
@@ -229,7 +244,7 @@ static size_t telnetIn(uint8_t* p, size_t n) {
             if (telnetVerb == 251 || telnetVerb == 253) {   // WILL, DO: only echo and "suppress go ahead"
                 bool ok = c == 3 || (c == 1 && telnetVerb == 251);
                 uint8_t r[3] = { 255, (uint8_t)(telnetVerb == 251 ? (ok ? 253 : 254) : (ok ? 251 : 252)), c };
-                net.write(r, 3);
+                net->write(r, 3);
             }
             telnetState = 0;
             break;
@@ -240,6 +255,125 @@ static size_t telnetIn(uint8_t* p, size_t n) {
     return k;
 }
 
+// ---------------------------------------------------------------- TLS
+
+// Takes the place of BearSSL's function of this name, for certificates and for the server's own
+// key. Most certificates today are signed on the curve P-384: BearSSL takes 1.7 seconds for each,
+// and some servers do not wait for three of them. This also needs less stack.
+extern "C" uint32_t br_ecdsa_i15_vrfy_asn1(const br_ec_impl* ec, const void* hash, size_t n, const br_ec_public_key* pk,
+                                           const void* sig, size_t len) {
+    uint8_t raw[112];
+    if (len > sizeof raw) return 0;
+    memcpy(raw, sig, len);
+    len = br_ecdsa_asn1_to_raw(raw, len);
+    if (!len) return 0;
+    if (pk->curve != BR_EC_secp384r1) return br_ecdsa_i15_vrfy_raw(ec, hash, n, pk, raw, len);
+    size_t k = len / 2;
+    if (!k || k > 48 || pk->qlen != 97) return 0;
+    uint8_t both[96];
+    memset(both, 0, sizeof both);
+    memcpy(both + 48 - k, raw, k);
+    memcpy(both + 96 - k, raw + k, k);
+    return p384_verify((const uint8_t*)hash, n, pk->q, both);
+}
+
+#ifdef PROFILE
+static br_rsa_pkcs1_vrfy rsaWas;
+static br_ecdsa_vrfy ecWas;
+static char prof[600];
+static uint32_t profStart;
+static void note(const char* what, int k, uint32_t us) {
+    size_t n = strlen(prof);
+    snprintf(prof + n, sizeof prof - n, "%lu ms: %s %d took %lu ms\r\n", millis() - profStart, what, k, (unsigned long)us / 1000);
+}
+static uint32_t rsaTimed(const unsigned char* x, size_t xl, const unsigned char* o, size_t hl, const br_rsa_public_key* pk, unsigned char* h) {
+    uint32_t t = micros(), r = rsaWas(x, xl, o, hl, pk, h);
+    note("RSA", pk->nlen * 8, micros() - t);
+    return r;
+}
+static uint32_t ecTimed(const br_ec_impl* i, const void* h, size_t hl, const br_ec_public_key* pk, const void* s, size_t sl) {
+    uint32_t t = micros(), r = ecWas(i, h, hl, pk, s, sl);
+    note("ECDSA curve", pk->curve, micros() - t);
+    return r;
+}
+#endif
+
+// The authorities are in flash; BearSSL asks for one by the hash of its name
+class Authorities : public BearSSL::CertStoreBase {
+    br_x509_trust_anchor ta;
+    uint8_t name[32], e[3];
+    uint8_t* key = 0;
+    static const br_x509_trust_anchor* find(void* me, void* hash, size_t n) {
+        Authorities& a = *(Authorities*)me;
+        for (const Authority& x : AUTHORITIES) {
+            if (n != 32 || memcmp_P(hash, x.name, 32)) continue;
+            uint16_t kind = pgm_read_word(&x.kind), len = pgm_read_word(&x.len);
+            if (!(a.key = (uint8_t*)malloc(len))) return 0;
+            memcpy_P(a.key, AUTHORITY_KEYS + pgm_read_word(&x.at), len);
+            memcpy(a.name, hash, 32);
+            memset(&a.ta, 0, sizeof a.ta);
+            a.ta.dn.data = a.name; a.ta.dn.len = 32;
+            a.ta.flags = BR_X509_TA_CA;
+            uint16_t exponent = pgm_read_word(&x.e);
+            a.e[0] = !exponent; a.e[1] = exponent >> 8; a.e[2] = exponent ? exponent : 1;   // 0: 65537
+            if (kind) {
+                a.ta.pkey.key_type = BR_KEYTYPE_EC;
+                a.ta.pkey.key.ec.curve = kind; a.ta.pkey.key.ec.q = a.key; a.ta.pkey.key.ec.qlen = len;
+            } else {
+                a.ta.pkey.key_type = BR_KEYTYPE_RSA;
+                a.ta.pkey.key.rsa.n = a.key; a.ta.pkey.key.rsa.nlen = len; a.ta.pkey.key.rsa.e = a.e; a.ta.pkey.key.rsa.elen = 3;
+            }
+            return &a.ta;
+        }
+        return 0;
+    }
+    static void done(void* me, const br_x509_trust_anchor*) { free(((Authorities*)me)->key); ((Authorities*)me)->key = 0; }
+public:
+    void installCertStore(br_x509_minimal_context* c) override {
+        br_x509_minimal_set_dynamic(c, this, find, done);
+#ifdef PROFILE
+        rsaWas = c->irsa; ecWas = c->iecdsa;
+        c->irsa = rsaTimed; c->iecdsa = ecTimed;
+#endif
+    }
+};
+
+// Certificates have dates, so the time is needed; it comes from the internet after joining WiFi
+static bool haveTime() {
+    for (int i = 0; i < 50 && time(0) < CERTS_TIME; i++) delay(100);
+    return time(0) >= CERTS_TIME;
+}
+
+static const char* startTls(const String& host, int port) {  // returns why not, or 0
+    static Authorities authorities;
+    static char text[80];
+    if (!haveTime()) return "the modem could not get the time from the internet";
+    tls = new WiFiClientSecure;
+    tls->setCertStore(&authorities);
+    tls->setSSLVersion(BR_TLS12, BR_TLS12);
+    tls->setBufferSizes(16384, 512);
+    tls->setTimeout(15000);
+    net = tls;
+#ifdef PROFILE
+    prof[0] = 0; profStart = millis();
+    IPAddress ip; WiFi.hostByName(host.c_str(), ip); note("DNS", 0, 0);
+    { WiFiClient x; uint32_t t = micros(); x.connect(ip, port); note("TCP", 0, micros() - t); x.stop(); }
+    int up = tls->connect(host.c_str(), port);
+    note("all", up, 0); note("stack", stack_thunk_get_max_usage(), 0);
+    say(String("\r\n") + prof);
+    if (up) return 0;
+#else
+    if (tls->connect(host.c_str(), port)) return 0;
+#endif
+    switch (tls->getLastSSLError(text, sizeof text)) {
+    case 0: return "";
+    case BR_ERR_X509_NOT_TRUSTED: return "the server's certificate is not from a known authority";
+    case BR_ERR_X509_EXPIRED: return "the server's certificate has expired";
+    case BR_ERR_X509_BAD_SERVER_NAME: return "the server's certificate is for another name";
+    default: return text;
+    }
+}
+
 // ---------------------------------------------------------------- dialling
 
 static void dial(String to) {
@@ -248,7 +382,8 @@ static void dial(String to) {
     if (WiFi.status() != WL_CONNECTED) { result("NO DIALTONE"); return; }   // no WiFi
     String low = to;
     low.toLowerCase();
-    bool secure = low.startsWith("ssh:");
+    bool secure = low.startsWith("ssh:"), web = low.startsWith("tls:");
+    if (web) { to = to.substring(4); while (to.startsWith("/")) to = to.substring(1); }
     if (secure) {
         to = to.substring(4);
         while (to.startsWith("/")) to = to.substring(1);
@@ -258,21 +393,26 @@ static void dial(String to) {
         to = to.substring(at + 1);
     }
     to.toLowerCase();
-    int port = secure ? 22 : 23, c = to.indexOf(':');
+    int port = secure ? 22 : web ? 443 : 23, c = to.indexOf(':');
     if (c >= 0) { port = to.substring(c + 1).toInt(); to = to.substring(0, c); }
     dialed = to + ":" + port;
     if (!to.length() || port < 1 || port > 65535 || dialed.length() >= HOST_NAME) { result("ERROR"); return; }
-    net.setTimeout(8000);
-    if (!net.connect(to.c_str(), port)) { net.stop(); result("NO ANSWER"); return; }
-    net.setNoDelay(true);
-    net.keepAlive(60, 10, 5);
-    ringAt = ringLen = ringText = inAt = inLen = 0;
+    net->setTimeout(8000);
+    if (web) {
+        const char* why = startTls(to, port);
+        if (why) { closeNet(); if (*why) say(String("\r\nNot connected: ") + why); result(*why ? "NO CARRIER" : "NO ANSWER"); return; }
+    } else if (!net->connect(to.c_str(), port)) { net->stop(); result("NO ANSWER"); return; }
+    if (!web) {                                             // WiFiClientSecure crashes on these
+        net->setNoDelay(true);
+        net->keepAlive(60, 10, 5);
+    }
+    ringAt = ringLen = ringText = inAt = inLen = heldAt = heldLen = 0;
     dialedAt = millis();
-    telnet = !secure && port == 23;
+    telnet = !secure && !web && port == 23;
     telnetState = 0;
     if (secure) {
         kind = SSH;
-        if (!startSsh()) { kind = NONE; net.stop(); result("ERROR"); }
+        if (!startSsh()) { kind = NONE; net->stop(); result("ERROR"); }
     } else {
         kind = PLAIN;
         online = true; plus = 0; lastTyped = millis();
@@ -289,6 +429,7 @@ static void radioOn() {
     WiFi.mode(WIFI_STA);
     WiFi.setSleepMode(WIFI_NONE_SLEEP);
     WiFi.setAutoReconnect(true);
+    configTime(0, 0, "pool.ntp.org", "time.cloudflare.com");
 }
 
 static void joinWifi() {
@@ -326,6 +467,7 @@ static const char help[] PROGMEM =
     "\r\nAT$WIFI            choose a network"
     "\r\nATDT host:port     connect"
     "\r\nATDT ssh:user@host log in with SSH"
+    "\r\nATDT tls:host:port connect with TLS"
     "\r\n+++ ATO ATH        pause, go on, hang up"
     "\r\nAT$KEY             this modem's public key,"
     "\r\n                   for authorized_keys"
@@ -383,14 +525,14 @@ static const char* fetchFirmware(String url) {              // returns why not, 
     String host = url.substring(0, slash), file = url.substring(slash);
     int port = 80, c = host.indexOf(':');
     if (c >= 0) { port = host.substring(c + 1).toInt(); host = host.substring(0, c); }
-    net.setTimeout(8000);
-    if (!net.connect(host.c_str(), port)) return "no answer";
-    net.print("GET " + file + " HTTP/1.0\r\nHost: " + host + "\r\nConnection: close\r\n\r\n");
-    String h = net.readStringUntil('\n');
+    net->setTimeout(8000);
+    if (!net->connect(host.c_str(), port)) return "no answer";
+    net->print("GET " + file + " HTTP/1.0\r\nHost: " + host + "\r\nConnection: close\r\n\r\n");
+    String h = net->readStringUntil('\n');
     if (h.indexOf(" 200") < 0) return "the server does not have that file";
     long size = 0;
     for (int i = 0; i < 40; i++) {
-        h = net.readStringUntil('\n');
+        h = net->readStringUntil('\n');
         h.trim();
         if (!h.length()) break;
         h.toLowerCase();
@@ -403,14 +545,14 @@ static const char* fetchFirmware(String url) {              // returns why not, 
     long done = 0;
     uint32_t last = millis();
     while (done < size) {
-        int k = net.available();
+        int k = net->available();
         if (k > 0) {
-            k = net.read(in, min(min((long)k, (long)sizeof in), size - done));
+            k = net->read(in, min(min((long)k, (long)sizeof in), size - done));
             if (k <= 0 || Update.write(in, k) != (size_t)k) break;
             if (done / 20000 != (done + k) / 20000) say(".");
             done += k;
             last = millis();
-        } else if (!net.connected() || millis() - last > 10000) break;
+        } else if (!net->connected() || millis() - last > 10000) break;
         if (Serial.peek() == 3) { Serial.read(); break; }
         yield();
     }
@@ -426,7 +568,7 @@ static void updateOverWifi(const String& url) {
     stack_thunk_add_ref();
     const char* why = fetchFirmware(url);
     stack_thunk_del_ref();
-    net.stop();
+    net->stop();
     if (why) { say(String("\r\nNot updated: ") + why); result("ERROR"); return; }
     say("\r\nInstalling, about 10 seconds. Do not switch off!");
     result("OK");
@@ -469,7 +611,8 @@ static void command(String t) {
         (void)*(volatile const char*)buildMark;
         say(WiFi.status() == WL_CONNECTED ? WiFi.SSID() + ", " + WiFi.localIP().toString() + ", " + WiFi.RSSI() + " dBm"
             : String(set().ssid[0] ? "not connected to " : "no network chosen: AT$WIFI") + set().ssid);
-        say("\r\nFree memory: " + String(ESP.getFreeHeap()) + ", last start: " + ESP.getResetReason() + "\r\n");
+        say("\r\nFree memory: " + String(ESP.getFreeHeap()) + ", largest piece: " + String(ESP.getMaxFreeBlockSize())
+            + ", last start: " + ESP.getResetReason() + "\r\n");
     }
     else if (up == "$WIFI") {
         if (kind != NONE) { result("ERROR"); return; }
@@ -582,21 +725,19 @@ static void typedInLine(uint8_t c) {
 
 static size_t toConnection(const uint8_t* p, size_t n) {
     if (kind == SSH) return ssh_write(ssh, p, n);
-    size_t room = net.availableForWrite();
+    size_t room = net->availableForWrite();
     if (n > room) n = room;
     if (telnet && n) {                                      // 255 is sent twice
         if (room < 2) return 0;
-        if (*p == 255) { uint8_t two[2] = { 255, 255 }; net.write(two, 2); return 1; }
+        if (*p == 255) { uint8_t two[2] = { 255, 255 }; net->write(two, 2); return 1; }
         size_t k = 0;
         while (k < n && p[k] != 255) k++;
         n = k;
     }
-    return n ? net.write(p, n) : 0;
+    return n ? net->write(p, n) : 0;
 }
 
 static void typedOnline() {
-    static uint8_t held[64];
-    static uint8_t heldLen, heldAt;
     if (heldAt == heldLen) {
         heldAt = heldLen = 0;
         while (heldLen < sizeof held && Serial.available()) held[heldLen++] = Serial.read();
@@ -618,10 +759,10 @@ static void typedOnline() {
 static void sendPending() {
     const uint8_t* p;
     for (;;) {
-        size_t n = thunk_ssh_pending(ssh, &p), room = net.availableForWrite();
+        size_t n = thunk_ssh_pending(ssh, &p), room = net->availableForWrite();
         if (n > room) n = room;
         if (!n) return;
-        n = net.write(p, n);
+        n = net->write(p, n);
         if (!n) return;
         ssh_sent(ssh, n);
     }
@@ -644,20 +785,20 @@ static void toC64() {
 static void serveConnection() {
     if (kind == PLAIN) {
         size_t room = sizeof ring - ringLen;
-        int k = net.available();
+        int k = net->available();
         if (k > 0 && room) {
             if ((size_t)k > sizeof in) k = sizeof in;
             if ((size_t)k > room) k = room;
-            k = net.read(in, k);
+            k = net->read(in, k);
             if (k > 0) ringPut(in, telnet ? telnetIn(in, k) : k);
         }
-        if (!net.connected() && !net.available() && (!ringLen || !online)) hangUp("NO CARRIER");
+        if (!net->connected() && !net->available() && (!ringLen || !online)) hangUp("NO CARRIER");
         return;
     }
     if (inAt == inLen) {
-        int k = net.available();
+        int k = net->available();
         inAt = inLen = 0;
-        if (k > 0) { k = net.read(in, k > (int)sizeof in ? sizeof in : k); if (k > 0) inLen = k; }
+        if (k > 0) { k = net->read(in, k > (int)sizeof in ? sizeof in : k); if (k > 0) inLen = k; }
     }
     if (inAt < inLen) inAt += thunk_ssh_input(ssh, in + inAt, inLen - inAt);
     sendPending();
@@ -671,7 +812,7 @@ static void serveConnection() {
         if (online ? ringLen : ringText) return;
         if (ssh->error) say(String("\r\n") + ssh->error);
         hangUp("NO CARRIER");
-    } else if (!net.connected() && !net.available() && inAt == inLen && (!ringLen || !online)) {
+    } else if (!net->connected() && !net->available() && inAt == inLen && (!ringLen || !online)) {
         hangUp("NO CARRIER");
     } else if (dialedAt && asking == COMMAND && millis() - dialedAt > 60000) {
         say("\r\nThe server does not answer");

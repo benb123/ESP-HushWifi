@@ -25,6 +25,10 @@ enum { DO_SERVICE = 1, DO_KEYAUTH = 2, DO_OPEN = 4, DO_PTY = 8, DO_SHELL = 16, D
 #define MAX_PACKET 35000u
 #define DEFAULT_WINDOW 2048u
 
+#ifdef SSH_SYSTEM_BEARSSL            // the platform's own BearSSL, whose tables may be in flash
+#define ssh_p256_verify br_ecdsa_i15_vrfy_raw
+#define ssh_p256_sign br_ecdsa_i15_sign_raw
+#endif
 // ecdsa256.c
 uint32_t ssh_p256_verify(const br_ec_impl* impl, const void* hash, size_t hashLen,
                          const br_ec_public_key* pk, const void* sig, size_t sigLen);

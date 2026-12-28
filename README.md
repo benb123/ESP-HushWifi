@@ -7,6 +7,7 @@ modem commands: the firmware around it moves the bytes.
     ssh/        the library: ssh.h is the whole interface
     cli/        c64ssh, the same code as a command for a Mac or Linux computer
     esp8266/    Chimera-HushWiFi (c64modem.ino), and a speed test over the serial cable (sshbench.ino)
+    tls/        a quick check of P-384 signatures for the modem's TLS, and its test
     arm/        the same code on an emulated 32 bit microcontroller, to measure memory
     test.py     the tests
 
@@ -59,7 +60,8 @@ its own, the one that the Arduino core has for BearSSL. It has not run on an ESP
 
 Over WiFi, in Chimera-HushWiFi, the login takes 0.7 s from dialling to the shell at 160MHz, and
 28KB of memory stay free during a session. `esp8266/modemtest.py` tests a running modem over its
-serial port, against a temporary server on the computer, and `esp8266/updatetest.py` its updates.
+serial port, against a temporary server on the computer, `esp8266/updatetest.py` its updates, and
+`esp8266/tlstest.py` its TLS, against public web servers.
 
 `esp8266/build.sh sshbench` builds that test with the Arduino tools, and `esp8266/sshbench.py` is the
 computer's end of it.
@@ -91,3 +93,8 @@ They need OpenSSH's `sshd` and `qemu-system-arm`. The server runs as you, on 127
 its own keys. Besides ordinary sessions the tests change bytes in transit, cut the line, forge key
 exchanges and send malformed packets, with the compiler's memory checks on. Nobody else has
 reviewed the code.
+
+`tls/p384.c` verifies P-384 signatures, which most web servers' certificates now need, in 0.29 s on
+the ESP8266 where BearSSL takes 1.7 s. It is fast because it does not hide its timing, so it is **only for
+checking public signatures**, never for anything secret. `tls/test384.py` compares it with the
+`cryptography` library.

@@ -7,8 +7,8 @@ a Mac or a Raspberry Pi over an encrypted connection:
     ATDT ssh:pi@192.168.1.20
 
 The modem does all the encryption, so the C64 needs nothing special: any terminal program that can
-use a Hayes modem will do. It makes plain connections too, for BBSes. It comes from the Chimera-64
-project, but does not need a Chimera-64.
+use a Hayes modem will do. It makes plain connections too, for BBSes,
+and TLS ones, as for `https`. It comes from the Chimera-64 project, but does not need a Chimera-64.
 
 > **This is an early version.** It has been tested on one ESP8266, an ESP-01, with a computer in the
 > C64's place: over WiFi it logs in to a real OpenSSH server in under a second, and passes long
@@ -18,7 +18,8 @@ project, but does not need a Chimera-64.
 **Contents:** [What you need](#what-you-need) · [Install](#install-the-firmware) ·
 [Join your WiFi](#join-your-wifi) · [Log in with SSH](#log-in-with-ssh) ·
 [Log in without a password](#log-in-without-a-password) · [Connect to a C64](#connect-it-to-a-c64) ·
-[Plain connections](#plain-connections) · [Commands](#commands) · [Messages](#messages) ·
+[Plain connections](#plain-connections) · [TLS connections](#tls-connections) ·
+[Commands](#commands) · [Messages](#messages) ·
 [Updates](#updates) · [Problems](#when-something-goes-wrong) · [Security](#how-safe-is-it) · [Limits](#limits) ·
 [Build it yourself](#build-it-yourself)
 
@@ -186,6 +187,35 @@ seen from the other side.
 Without a port number the modem uses 23, and answers the telnet negotiation that servers there
 expect. On other ports every byte passes through unchanged. Plain connections are not encrypted.
 
+## TLS connections
+
+TLS is the encryption that web servers use for `https`:
+
+    ATDT tls:example.com
+    ATDT tls:example.com:8443
+
+Without a port number the modem uses 443. It encrypts, and checks that the server is the one you
+named. The program on the C64 has the simple part: after `CONNECT` it sends and receives plain text.
+You can try it by hand. End each line with **Ctrl-J, not Return**, as web servers want a line feed,
+and press Ctrl-J once more at the end. You do not see what you type:
+
+    GET / HTTP/1.1
+    Host: example.com
+    Connection: close
+
+The page comes back as the server sends it, headers and HTML included. This is a connection for
+programs to use, not a web browser. It also suits BBSes and other services that offer TLS.
+
+**It needs the internet**, for the time as well as the server: certificates have dates, and the modem
+has no clock of its own. It gets the time after joining the WiFi.
+
+**Which servers work.** Those with a certificate from one of the 113 authorities that Mozilla trusts
+for web sites, and with TLS 1.2. That is nearly every public server. A server at home with a
+certificate that it made itself is refused; use SSH for that one.
+
+**How long it takes.** 1.5 to 3.5 seconds to connect, with the servers we tried. Certificates with
+4096 bit RSA keys take longer. About 12KB of memory stay free while connected.
+
 ## Commands
 
 Capital letters do not matter in commands. They do in user names and passwords.
@@ -198,6 +228,7 @@ Capital letters do not matter in commands. They do in user names and passwords.
 | `AT$WIFI` | Chooses a network |
 | `ATDT ssh:user@host[:port]` | Logs in with SSH (port 22) |
 | `ATDT host[:port]` | Makes a plain connection (port 23) |
+| `ATDT tls:host[:port]` | Makes a TLS connection (port 443) |
 | `+++` | Back to commands without hanging up. Wait a second before and after |
 | `ATO` | Goes on with the connection |
 | `ATH` | Hangs up |
@@ -235,7 +266,7 @@ Then type this on the modem, with that computer's address:
 
     AT$UPDATE=http://192.168.1.20:8000/hushwifi.bin
 
-It takes about 20 seconds in all, and the modem restarts by itself. The network, the key and the
+It takes about 30 seconds in all, and the modem restarts by itself. The network, the key and the
 known servers are kept.
 
 **It only installs firmware signed by whoever made the firmware it is running now,** and never an
@@ -271,6 +302,17 @@ connect: another computer may be posing as yours.
 **`login refused` without asking for a password.** The server does not allow passwords
 (`PasswordAuthentication no`). Use [a key](#log-in-without-a-password).
 
+**`Not connected: the server's certificate ...`** The modem could not be sure which server this is, so
+it hung up. `has expired`: the server's owner has to renew it. `is for another name`: dial the
+name that is on the certificate, not the server's number. `is not from a known authority`: the
+server made its own, or the modem's [list](#refresh-the-authorities) is too old.
+
+**`Not connected: the modem could not get the time from the internet`.** The WiFi works but the
+internet does not, or the router blocks NTP (UDP port 123).
+
+**`NO ANSWER` from a `tls:` server that is there.** It may just be slow: dial again. If it never works,
+it may offer only TLS 1.3, or no TLS on that port.
+
 **Characters are lost in long output.** The modem sends at full speed and cannot see when the C64 is
 busy. Choose a lower speed with `AT$BAUD`.
 
@@ -294,6 +336,8 @@ cryptography comes from BearSSL and poly1305-donna; the SSH code around it is ne
 - **The modem itself.** The WiFi password and the modem's key are stored in it without encryption.
   Anyone holding it can read them. Type `AT$FACTORY` before giving it away.
 - **You, if you answer `yes` without looking.** Compare the key the first time.
+- **Anything after the server's certificate.** `tls:` proves the server's name, not that its owner is
+  honest. The modem does not check whether a certificate was withdrawn before its date.
 - **Plain connections.** `ATDT host:port` is as open as it always was.
 
 For a server on the internet, use a key, and an account that can do no harm.
@@ -302,7 +346,8 @@ For a server on the internet, use a key, and an account that can do no harm.
 
 - One connection at a time, and none coming in.
 - SSH gives a login shell only: no file transfer and no port forwarding.
-- One choice of each cryptographic method, so very old or unusual servers do not work.
+- One choice of each cryptographic method in SSH, so very old or unusual servers do not work.
+- TLS 1.2 only, not 1.3.
 - No hardware flow control (RTS/CTS) yet, so the C64 has to keep up with the chosen speed.
 - The screen size told to the server is always 80 by 24.
 
@@ -333,6 +378,17 @@ To update over the cable a modem that already runs this firmware, without touchi
 
 The network, the key and the known servers are kept.
 
+### Refresh the authorities
+
+`esp8266/certs.h` holds the authorities that `tls:` trusts. Mozilla's list changes slowly, so once or
+twice a year is enough:
+
+    curl -o cacert.pem https://curl.se/ca/cacert.pem
+    python3 esp8266/gencerts.py cacert.pem
+
+Then raise `VERSION` and `BUILD`, build, and [update](#updates) the modem. Nothing stops working on a
+fixed day if you forget, but servers with newer authorities will be refused.
+
 The [README](README.md) describes the SSH library inside, for use in other projects, and its tests.
 
 ## Licence
@@ -341,3 +397,8 @@ Chimera-HushWiFi is part of Chimera-64, under the MIT licence. It contains
 [BearSSL](https://www.bearssl.org) by Thomas Pornin (MIT) and
 [poly1305-donna](https://github.com/floodyberry/poly1305-donna) by Andrew Moon (MIT or public
 domain), and it is built on the Arduino core for the ESP8266, which has its own licences.
+
+The list of authorities in `esp8266/certs.h` comes from Mozilla's CA certificate programme, by way of
+[curl](https://curl.se/docs/caextract.html). That one file is under the
+[Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/), which allows you to use and share it,
+and to change it if you pass your changed file on under the same licence.
