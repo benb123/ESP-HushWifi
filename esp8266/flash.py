@@ -28,7 +28,8 @@ def write():
     esp = esp.run_stub()
     esptool.main(["--chip", "esp8266", "--no-stub", "--before", "no_reset", "--after", "soft_reset", "write_flash",
                   "--flash_mode", "dout", "--flash_size", "1MB", "0", image], esp)
-    p = esp._port; p.baudrate = 19200; p.timeout = 0.2; got = b""; end = time.time() + 5
+    p = esp._port; p.flush(); time.sleep(0.2)      # or the change of speed spoils the restart command
+    p.baudrate = 19200; p.timeout = 0.2; got = b""; end = time.time() + 5
     while time.time() < end: got += p.read(500)
     log("FLASHED; it says", got[-120:])
     p.close()

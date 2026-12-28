@@ -272,8 +272,7 @@ static void dial(String to) {
 
 // ---------------------------------------------------------------- commands
 
-// The radio stays off until there is a network to join. It needs bursts of more than 300mA,
-// which a weak supply cannot give: then the modem has at least said hello before it stops.
+// The radio stays off until there is a network to join
 static void radioOn() {
     if (WiFi.getMode() == WIFI_STA) return;
     WiFi.persistent(false);                                 // the network is kept in our own settings

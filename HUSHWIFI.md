@@ -63,7 +63,8 @@ allows one conversation each time.
 
 This replaces whatever was on the board.
 
-**4. Start it.** Unplug the board, switch the adapter back (or remove the jumper) and plug it in.
+**4. Start it.** Unplug the board, **set the adapter's switch back to UART** (or remove the jumper) and
+plug it in. With the switch still on PROG the modem stays completely silent.
 
 ## Join your WiFi
 
@@ -223,7 +224,8 @@ Control-C cancels a question or a login.
 
 ## When something goes wrong
 
-**Nothing on the screen.** Check the speed: 19200 unless you changed it. Swap RX and TX. A few odd
+**Nothing on the screen.** On an ESP-01 adapter, check that the switch is on UART, not PROG, then
+plug it in again. Check the speed: 19200 unless you changed it. Swap RX and TX. A few odd
 characters when the board starts are normal: the chip greets at a speed of its own.
 
 **`AT$WIFI` does not list my network.** It is probably 5GHz only. Turn on 2.4GHz in the router.
@@ -293,6 +295,8 @@ downloads the two cryptography libraries. The firmware is then
 To update a modem that already runs this firmware, without touching GPIO0:
 
     python3 esp8266/flash.py PORT build/esp8266/out/c64modem.ino.bin
+
+The network, the key and the known servers are kept.
 
 The [README](README.md) describes the SSH library inside, for use in other projects, and its tests.
 
