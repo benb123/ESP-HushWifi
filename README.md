@@ -39,7 +39,7 @@ Both chips run the same program, with the same commands:
 |---|---|---|
 | Boards | ESP-01, D1 mini, NodeMCU | Development boards with the original ESP32 |
 | Flash memory needed | 1MB | 4MB |
-| State | **Released** | **Trial version**: [build it yourself](https://github.com/benb123/ESP-HushWifi/blob/esp32/esp32/README.md) |
+| State | **Released** | **Trial version**: [download](https://github.com/benb123/ESP-HushWifi/releases/tag/1.7-esp32) |
 | SSH, TLS, `AT$GET`, plain connections | Yes | Yes |
 | Login with SSH, from dialling to the shell | 0.8 s | 0.5 s |
 | Memory left during an SSH session | 10KB | 190KB |
