@@ -1,23 +1,26 @@
 # ESP-HushWiFi
 
-**A WiFi modem for the Commodore 64 that speaks SSH.** Put this firmware on an ESP8266, a WiFi
-board that costs a few dollars, and a C64 with a terminal program can log in to a Linux computer,
+**A WiFi modem that speaks SSH, for anything with a serial port.** Put this firmware on an ESP8266, a
+WiFi board that costs a few dollars, and an old computer or a terminal can log in to a Linux computer,
 a Mac or a Raspberry Pi over an encrypted connection:
 
     ATDT ssh:pi@192.168.1.20
 
-The modem does all the encryption, so the C64 needs nothing special: any terminal program that can
-use a Hayes modem will do. It makes plain connections too, for BBSes,
-and TLS ones, as for `https`. It comes from the Chimera-64 project, but does not need a Chimera-64.
+The modem does all the encryption, so the device needs nothing special: any terminal program that can
+use a Hayes modem will do. It makes plain connections too, for bulletin boards, and TLS ones, as for
+`https`.
 
-> **This is an early version.** It has been tested on one ESP8266, an ESP-01, with a computer in the
-> C64's place: over WiFi it logs in to a real OpenSSH server in under a second, and passes long
+> **This is an early version.** It has been tested on one ESP8266, an ESP-01, with a computer on its
+> serial port: over WiFi it logs in to a real OpenSSH server in under a second, and passes long
 > output at the full 19200 baud without losing a byte. Its serial port works at every speed from 300 to
-> 115200 baud. It has been used from a real C64 with a computer passing the bytes on, but not wired to one directly yet, and nobody outside the project has reviewed the security. Try it at home first.
+> 115200 baud. Nobody outside the project has reviewed the security. Try it at home first.
+
+> **On an ESP32** everything here applies too, except for what [its own page](https://github.com/benb123/ESP-HushWifi/blob/esp32/esp32/README.md) says.
+> Installing is different.
 
 **Contents:** [What you need](#what-you-need) · [Install](#install-the-firmware) ·
 [Join your WiFi](#join-your-wifi) · [Log in with SSH](#log-in-with-ssh) ·
-[Log in without a password](#log-in-without-a-password) · [Connect to a C64](#connect-it-to-a-c64) ·
+[Log in without a password](#log-in-without-a-password) · [Wiring](#connect-it-to-your-device) ·
 [Plain connections](#plain-connections) · [TLS connections](#tls-connections) ·
 [Fetch a page](#fetch-a-page) · [Commands](#commands) · [Messages](#messages) ·
 [Updates](#updates) · [Problems](#when-something-goes-wrong) · [Security](#how-safe-is-it) · [Limits](#limits) ·
@@ -25,8 +28,8 @@ and TLS ones, as for `https`. It comes from the Chimera-64 project, but does not
 
 ## What you need
 
-- **An ESP8266 board with 1MB of flash or more.** An ESP-01, a D1 mini or a NodeMCU will do. For a
-  C64, a D1 mini or NodeMCU is easier: it has its own USB port and power supply.
+- **An ESP8266 board with 1MB of flash or more.** An ESP-01, a D1 mini or a NodeMCU will do.
+  A D1 mini or NodeMCU is easier: it has its own USB port and power supply.
 - **For an ESP-01, a USB adapter** made for it, ideally with a programming switch or button.
 - **A computer** to install the firmware from. After that the modem works by itself.
 - **A 2.4GHz WiFi network.** The ESP8266 cannot see 5GHz networks.
@@ -69,7 +72,7 @@ plug it in. With the switch still on PROG the modem stays completely silent.
 
 ## Join your WiFi
 
-You can do this on the C64, or on the computer with any serial terminal at **19200 baud, 8 data
+You can do this on your device, or on a computer with any serial terminal at **19200 baud, 8 data
 bits, no parity, 1 stop bit**. On a Mac or Linux computer:
 
     screen /dev/cu.usbserial-1130 19200
@@ -121,8 +124,8 @@ If your terminal program shows 40 columns, type this on the server after logging
 
     stty cols 40 rows 25
 
-Use a terminal program in **ASCII or VT100 mode**, not PETSCII, or passwords and names with capital
-letters will come out wrong.
+Use a terminal program in **ASCII or VT100 mode**, or passwords and names with capital letters may
+come out wrong.
 
 ## Log in without a password
 
@@ -137,37 +140,34 @@ The modem can have a key of its own, which is safer than a password.
 
 Anyone who has the modem can then log in as you. If it is lost, delete that line on the server.
 
-## Connect it to a C64
+## Connect it to your device
 
-> The ESP8266 works at **3.3V**. The C64's user port and RS-232 cartridges use higher voltages,
-> which can destroy it. Always use a level converter as described here. These connections follow
-> the usual standards, but have not been tested with this firmware yet.
+> The ESP8266 works at **3.3V**. Many serial ports use higher voltages, which can destroy it. Find out
+> which kind yours is. These connections follow the usual standards, but have not been
+> tested with this firmware yet: our tests used a USB adapter.
 
-**With a SwiftLink, Turbo232 or similar cartridge** (up to 19200 baud, recommended). These have a
-real RS-232 port, so use a **MAX3232** module between it and the board:
+| Your device's serial port | What goes in between |
+|---|---|
+| 3.3V logic: most newer microcontrollers, a Raspberry Pi | Nothing: join the pins |
+| 5V logic: many older boards and computers | A logic level converter, 3.3V to 5V |
+| RS-232: a 9 or 25 pin plug, up to 15V either way | A **MAX3232** module, run at 3.3V |
 
-| Cartridge, 9 pin plug | MAX3232 | ESP8266 |
+**What to join.** Each side's output goes to the other's input:
+
+| Device | | ESP8266 |
 |---|---|---|
-| 3 (sends) | RS-232 in → logic out | RX |
-| 2 (receives) | RS-232 out ← logic in | TX |
-| 5 | GND | GND |
+| Sends (TX) | → converter, if any → | RX |
+| Receives (RX) | ← converter, if any ← | TX |
+| GND | | GND |
 
-Run the MAX3232 module at 3.3V. Many terminal programs also wait for the control signals: on the
-cartridge's plug, join 7 to 8, and join 1, 4 and 6 together.
+**On a 9 pin RS-232 plug** of a computer, pin 3 sends, pin 2 receives and pin 5 is GND. Many terminal
+programs also wait for the control signals: on the computer's plug, join 7 to 8, and join 1, 4 and 6
+together.
 
-**With the user port.** Its serial signals are 5V, so use a logic level converter (3.3V to 5V):
+**Speed.** Set the modem to what your device can keep up with, for example `AT$BAUD=1200`.
 
-| User port | | ESP8266 |
-|---|---|---|
-| M (PA2), sends | → converter → | RX |
-| B and C joined (FLAG2, PB0), receive | ← converter ← | TX |
-| N | | GND |
-
-The C64's own serial routines are reliable to about 1200 or 2400 baud. Set the modem to match
-first: `AT$BAUD=1200`.
-
-**Power.** The ESP8266 takes short bursts of more than 300mA. Do not power it from the user port's
-5V pin, which is meant for 100mA. Give it its own USB supply, or a 3.3V regulator for 500mA or
+**Power.** The ESP8266 takes short bursts of more than 300mA. Few serial ports can give
+that much, so do not power it from there. Give it its own USB supply, or a 3.3V regulator for 500mA or
 more, and join the grounds.
 
 **ESP-01 pins**, seen from the side with the chips, antenna at the top:
@@ -196,7 +196,7 @@ that do not have it:
     ATDT tls:example.com:8443
 
 Without a port number the modem uses 443. It encrypts, and checks that the server is the one you
-named. The program on the C64 has the simple part: after `CONNECT` it sends and receives plain text.
+named. The program on your device has the simple part: after `CONNECT` it sends and receives plain text.
 You can try it by hand. End each line with **Ctrl-J, not Return**, as web servers want a line feed,
 and press Ctrl-J once more at the end. You do not see what you type:
 
@@ -221,8 +221,8 @@ free while connected. `ATI`, after `+++`, tells you which version is in use.
 
     AT$GET=https://example.com/file
 
-fetches one page or file and hangs up. The modem does the web server's side of the talking, so the
-C64 gets only the contents:
+fetches one page or file and hangs up. The modem does the web server's side of the talking, so
+your device gets only the contents:
 
     HTTP 200, 1256 bytes
     CONNECT 19200
@@ -273,7 +273,7 @@ Control-C cancels a question, a login or `AT$GET`.
 
 ### Flow control
 
-A C64 that saves to disk or scrolls a long text may lose characters. If your terminal program knows
+A slow computer that saves to disk or scrolls a long text may lose characters. If your terminal program knows
 **XON/XOFF** flow control, also called software flow control, type this on the modem and turn it on
 in the program too:
 
@@ -285,7 +285,7 @@ modem makes the server wait. You can also press the keys yourself, to stop a lon
 - **For programmers:** up to 16 bytes may still come after a Control-S. The modem never sends these two
   codes itself, so what it sends can be anything.
 - **Turn it off for uploads of binary files** and for protocols such as XMODEM. The modem takes both
-  codes out of what the C64 sends, so they do not reach the server either. Editors such as `nano`
+  codes out of what your device sends, so they do not reach the server either. Editors such as `nano`
   use them.
 - **If the screen stays silent**, press Control-Q. When no connection is open, Return works too.
 
@@ -294,7 +294,7 @@ modem makes the server wait. You can also press the keys yourself, to stop a lon
 | Message | Means |
 |---|---|
 | `OK` | Done |
-| `CONNECT n` | Connected; `n` is the speed between the C64 and the modem |
+| `CONNECT n` | Connected; `n` is the speed between your device and the modem |
 | `NO CARRIER` | The connection has ended, or was refused for the reason shown above it |
 | `NO ANSWER` | No server answers at that address and port |
 | `NO DIALTONE` | The modem is not on a WiFi network, also not after waiting 10 seconds |
@@ -302,7 +302,7 @@ modem makes the server wait. You can also press the keys yourself, to stop a lon
 
 ## Updates
 
-The modem can fetch new firmware over WiFi, so it does not have to come out of the C64. Put the
+The modem can fetch new firmware over WiFi, so it can stay where it is. Put the
 signed file, `hushwifi.bin` from the [latest release](https://github.com/benb123/ESP-HushWifi/releases/latest), on any computer in your network. In its folder, start a small web
 server:
 
@@ -368,8 +368,8 @@ suspect the network you are on.
 **`NO ANSWER` from a `tls:` server that is there.** It may just be slow: dial again. If it never works,
 there may be no TLS on that port.
 
-**Characters are lost in long output.** The modem sends at full speed and cannot see when the C64 is
-busy. Turn on [flow control](#flow-control) if your terminal program has it, or choose a lower speed
+**Characters are lost in long output.** The modem sends at full speed and cannot see when your device
+is busy. Turn on [flow control](#flow-control) if your terminal program has it, or choose a lower speed
 with `AT$BAUD`.
 
 **The screen is full of codes like `[0;32m`.** The terminal program does not understand VT100.
@@ -388,7 +388,7 @@ cryptography comes from BearSSL and poly1305-donna; the SSH and TLS 1.3 code aro
 
 **What it does not protect:**
 
-- **The cable between the C64 and the modem.** Your password travels over it unencrypted.
+- **The cable between your device and the modem.** Your password travels over it unencrypted.
 - **The modem itself.** The WiFi password and the modem's key are stored in it without encryption.
   Anyone holding it can read them. Type `AT$FACTORY` before giving it away.
 - **You, if you answer `yes` without looking.** Compare the key the first time.
@@ -408,8 +408,8 @@ For a server on the internet, use a key, and an account that can do no harm.
 - One choice of each cryptographic method in SSH, so very old or unusual servers do not work.
 - TLS 1.3 and 1.2 only, and of 1.2 only the modern ciphers (forward secrecy, with ChaCha20 or AES-GCM).
 - `AT$GET` only fetches: no forms, no log-ins, no cookies.
-- No hardware flow control (RTS/CTS) yet, only [Control-S and Control-Q](#flow-control). Without either, the
-  C64 has to keep up with the chosen speed.
+- No hardware flow control (RTS/CTS) yet, only [Control-S and Control-Q](#flow-control). Without either,
+  your device has to keep up with the chosen speed.
 - The screen size told to the server is always 80 by 24.
 
 ## Build it yourself
@@ -455,7 +455,7 @@ the tests: `./test.sh`, and `./test.sh PORT` with a modem.
 
 ## Licence
 
-ESP-HushWiFi comes from the Chimera-64 project and is under the MIT licence. It contains
+ESP-HushWiFi is under the MIT licence. It contains
 [BearSSL](https://www.bearssl.org) by Thomas Pornin (MIT) and
 [poly1305-donna](https://github.com/floodyberry/poly1305-donna) by Andrew Moon (MIT or public
 domain), and it is built on the Arduino core for the ESP8266, which has its own licences.

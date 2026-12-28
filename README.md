@@ -1,8 +1,9 @@
 # ESP-HushWiFi
 
-**A WiFi modem for the Commodore 64, and other old computers, that speaks SSH and TLS 1.3.** It is
-firmware for the ESP8266, a WiFi chip that costs a few dollars. The modem does all the encryption,
-so any terminal program that can use a Hayes modem can log in to a Linux computer:
+**A WiFi modem that speaks SSH and TLS 1.3, for anything with a serial port:** old computers,
+terminals, microcontrollers, laboratory instruments. It is firmware for the **ESP8266** and the
+**ESP32**, WiFi chips that cost a few dollars. The modem does all the encryption, so any terminal program
+that can use a Hayes modem can log in to a Linux computer:
 
     ATDT ssh:pi@192.168.1.20
 
@@ -15,27 +16,49 @@ so any terminal program that can use a Hayes modem can log in to a Linux compute
 
 *Hush* is for SSH.
 
-> **An early version.** The modem works: its serial port is tested at every speed from 300 to 115200
-> baud, on an ESP-01 connected to a computer. It has logged in from a real C64 with a computer passing the
-> bytes on; wiring it to one directly is not tried yet.
-> Nobody outside the project has reviewed its security.
+> **An early version.** Both are tested with a computer on the serial port, at speeds from 300 to
+> 115200 baud: the ESP8266 on an ESP-01, the ESP32 on one development board. Nobody outside the
+> project has reviewed the security.
 
 ## Features
 
-- **SSH** to ordinary OpenSSH servers, with a password or with the modem's own key. A login takes
-  0.8 seconds.
+Both chips run the same program, with the same commands:
+
+- **SSH** to ordinary OpenSSH servers, with a password or with the modem's own key. The modem
+  remembers each server's key, and refuses a server whose key has changed.
 - **TLS 1.3**, and 1.2 for older servers, checked against the 113 authorities that Mozilla trusts.
 - **`AT$GET`** fetches a page or file over `https` with one command, following redirects.
-- **Plain connections** for BBSes, with telnet negotiation.
-- **Full speed at 19200 baud**, with nothing lost in long output. 300 to 115200 baud can be chosen,
-  and a slow C64 can pause the modem with Control-S and Control-Q.
-- **Signed updates over WiFi**: only firmware from its own maker is installed.
-- **It fits the smallest ESP8266 board**, the ESP-01 with 1MB of flash.
+- **Plain connections** for bulletin boards and other services, with telnet negotiation.
+- **Any speed from 300 to 115200 baud**, with nothing lost in long output at 19200.
+- **Software flow control** (XON/XOFF): a slow device can pause the modem with Control-S and Control-Q.
+- **Signed updates over WiFi**: only firmware from its own maker, for its own chip, is installed.
+
+### ESP8266 or ESP32?
+
+| | ESP8266 | ESP32 |
+|---|---|---|
+| Boards | ESP-01, D1 mini, NodeMCU | Development boards with the original ESP32 |
+| Flash memory needed | 1MB | 4MB |
+| State | **Released** | **Trial version**: [build it yourself](https://github.com/benb123/ESP-HushWifi/blob/esp32/esp32/README.md) |
+| SSH, TLS, `AT$GET`, plain connections | Yes | Yes |
+| Login with SSH, from dialling to the shell | 0.8 s | 0.5 s |
+| Memory left during an SSH session | 10KB | 190KB |
+| Updates over WiFi | Yes | Yes |
+| If the power fails during an update | It may need the cable | The old firmware still runs |
+| `AT$UPDATE` to wait for firmware on the cable | Yes | Not needed: `esptool` does it |
+| Hardware flow control (RTS/CTS) | No | Not yet |
+
+**Which one?** Take an ESP8266 for the smallest and cheapest modem, and one that is released: an ESP-01 is
+the size of a stamp. Take an ESP32 to try the newer version, or for the room it has for what comes later.
+Today both do the same things. Both use 2.4GHz WiFi only.
+
+The ESP32 version is on [a branch of its own](https://github.com/benb123/ESP-HushWifi/tree/esp32):
+[its page](https://github.com/benb123/ESP-HushWifi/blob/esp32/esp32/README.md) has the details.
 
 ## Start here
 
-**[The user guide](HUSHWIFI.md)** has everything: what to buy, how to install, connecting a C64, the
-messages, and what to do when something goes wrong. In short:
+**[The user guide](HUSHWIFI.md)** has everything: what to buy, how to install, the wiring, the
+messages, and what to do when something goes wrong. In short, for an ESP8266:
 
 1. Download the firmware, `ESP-HushWiFi-….bin`, from the [latest release](https://github.com/benb123/ESP-HushWifi/releases/latest)
    (or [build it yourself](HUSHWIFI.md#build-it-yourself)).
@@ -43,8 +66,8 @@ messages, and what to do when something goes wrong. In short:
 3. Open a terminal program at 19200 baud, type `AT$WIFI` and choose your network.
 4. `ATDT ssh:you@your-computer`
 
-**The chip works at 3.3V.** Never connect it straight to a C64: see
-[the wiring](HUSHWIFI.md#connect-it-to-a-c64).
+**Both chips work at 3.3V.** Never connect them straight to a 5V or RS-232 port: see
+[the wiring](HUSHWIFI.md#connect-it-to-your-device).
 
 ## Commands
 
@@ -65,7 +88,7 @@ messages, and what to do when something goes wrong. In short:
 | `AT$HOSTS` | Lists the servers it knows |
 | `AT$FORGET=host:port` | Forgets a server |
 | `AT$BAUD=n` | Changes the speed, 300 to 115200 |
-| `AT$FLOW=1`, `AT$FLOW=0` | Lets the C64 pause the modem with Control-S and Control-Q, or not |
+| `AT$FLOW=1`, `AT$FLOW=0` | Lets the terminal pause the modem with Control-S and Control-Q, or not |
 | `ATE0`, `ATE1` | Does not show, or shows, the commands you type |
 | `AT$UPDATE=http://host/hushwifi.bin` | Installs new firmware over WiFi |
 | `AT$UPDATE` | Waits for new firmware on the cable |
@@ -76,8 +99,6 @@ messages, and what to do when something goes wrong. In short:
 - No incoming connections, and one connection at a time.
 - No file transfer or port forwarding over SSH.
 - No hardware flow control (RTS/CTS) yet, only Control-S and Control-Q.
-- **No ESP32 version yet.** The SSH and TLS libraries are plain C and should move easily; the modem
-  program itself uses the ESP8266's own libraries.
 
 ## What is in here
 
@@ -121,10 +142,10 @@ This project stands on other people's work:
   [AsyncSSH](https://github.com/ronf/asyncssh) and the authors of Python's
   [cryptography](https://cryptography.io), which the tests rely on.
 - **[badssl.com](https://badssl.com)** for a set of servers that are wrong in every useful way.
-- **The authors of the WiFi modems that came before** for the C64 and other old computers. None of their
+- **The authors of the WiFi modems that came before** for old computers. None of their
   code is used here, but they showed how useful such a modem is.
 
-Written by benb123 with Claude, Anthropic's AI model, as part of the Chimera-64 project.
+Written by benb123 with Claude, Anthropic's AI model.
 
 ## Licence
 

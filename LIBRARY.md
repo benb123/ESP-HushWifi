@@ -2,7 +2,7 @@
 
 **First the SSH client; the TLS 1.3 client is [below](#the-tls-13-client).**
 
-An SSH 2 client for small processors, meant to be added to a WiFi modem's firmware so that a C64
+An SSH 2 client for small processors, meant to be added to a WiFi modem's firmware so that an old computer
 with any terminal program can log in to a Linux computer. It has no sockets, no heap and no
 modem commands: the firmware around it moves the bytes.
 
@@ -58,7 +58,8 @@ key and receiving 19KB. Its serial cable stood in for the network, so WiFi was *
 | Program, crypto and C library included | 38KB (Cortex-M3) |
 
 The ESP8266's ordinary stack is 4KB, too close for comfort: the test gives the client a stack of
-its own, the one that the Arduino core has for BearSSL. It has not run on an ESP32.
+its own, the one that the Arduino core has for BearSSL. On an ESP32
+it runs on the program's own stack, of 16KB.
 
 Over WiFi, in ESP-HushWiFi, the login takes 0.7 s from dialling to the shell at 160MHz, and
 11KB of memory stay free during a session, while 17KB more are
@@ -77,14 +78,14 @@ computer's end of it.
    `ssh_pending()` has and offer the rest again.
 3. Send what `ssh_pending()` gives, and report it with `ssh_sent()`.
 4. Terminal output arrives in the `data` callback. Report it with `ssh_consumed()` only once the
-   C64 has taken it: that is what makes a fast server wait for a 19200 baud line.
+   terminal has taken it: that is what makes a fast server wait for a 19200 baud line.
 5. Typed bytes go to `ssh_write()`, which may take only some of them.
 6. The `hostkey` callback decides whether to trust the server. Store the 32 byte SHA-256 the first
    time, and refuse if it changes.
 
 The library has no clock: the caller must give up on a server that goes quiet during login.
 
-The line between the C64 and the modem is not encrypted, passwords included.
+The line between the terminal and the modem is not encrypted, passwords included.
 
 ## Tests
 
