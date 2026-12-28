@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests TLS on a running Chimera-HushWiFi modem, against public web servers.
    tlstest.py PORT [words of names]      (needs pyserial, and the modem on the internet)"""
-import re, sys, time
+import re, socket, subprocess, sys, tempfile, time
 import serial
 s = serial.Serial(); s.port = sys.argv[1]; s.baudrate = 19200; s.timeout = 0.05; s.dtr = False; s.rts = False; s.open()
 def until(want, t):
@@ -38,6 +38,18 @@ def bad(host, why):
         said = re.search(r"Not connected: (.*?)\r", got); assert said and why in said.group(1), got.strip()
         return said.group(1) + (" (no answer %d times before)" % (tries - 1) if tries > 1 else "")
     return f
+def here(why, *options):                                    # a server here, made with the openssl command
+    def f():
+        lan = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); lan.connect(("192.0.2.1", 9)); ip = lan.getsockname()[0]
+        with socket.create_server((ip, 0)) as x: port = x.getsockname()[1]
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=x", "-days", "2", "-keyout", d + "/k", "-out", d + "/c"], check=True, capture_output=True)
+            p = subprocess.Popen(["openssl", "s_server", *options, "-accept", "%s:%d" % (ip, port), "-key", d + "/k", "-cert", d + "/c"],
+                                 stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try: time.sleep(1); got = at("ATDT tls:%s:%d" % (ip, port), END, 20); assert why in got, got
+            finally: p.kill(); p.wait()
+        return why
+    return f
 TESTS = {
     "memory": memory,
     "example": good("example.com"), "letsencrypt": good("letsencrypt.org", "/robots.txt"), "github": good("api.github.com", "/zen"),
@@ -45,9 +57,14 @@ TESTS = {
     "sha_rsa4096": good("rsa4096.badssl.com"), "ecc384": good("ecc384.badssl.com"),
     "expired": bad("expired.badssl.com", "expired"), "wrong_name": bad("wrong.host.badssl.com", "another name"),
     "self_signed": bad("self-signed.badssl.com", "known authority"), "untrusted": bad("untrusted-root.badssl.com", "known authority"),
+    # These say why the encryption was refused; with a good one the modem gets as far as the certificate
+    "only_tls13": here("modern cipher", "-tls1_3"), "weak_rsa": here("modern cipher", "-tls1_2", "-cipher", "AES128-GCM-SHA256"),
+    "weak_cbc": here("modern cipher", "-tls1_2", "-cipher", "ECDHE-RSA-AES128-SHA256"),
+    "good_gcm": here("another name", "-tls1_2", "-cipher", "ECDHE-RSA-AES128-GCM-SHA256"),
+    "good_chacha": here("another name", "-tls1_2", "-cipher", "ECDHE-RSA-CHACHA20-POLY1305"),
 }
 words = sys.argv[2:]; failed = 0
-time.sleep(1.2); s.write(b"+++"); time.sleep(1.3); s.write(b"\rATH\r"); time.sleep(0.5)      # from an earlier run
+s.write(b"\x03"); time.sleep(1.2); s.write(b"+++"); time.sleep(1.3); s.write(b"\rATH\r"); time.sleep(0.5)      # from an earlier run
 at("AT")
 for n, f in TESTS.items():
     if words and not any(w in n for w in words): continue

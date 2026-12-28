@@ -19,7 +19,7 @@ and TLS ones, as for `https`. It comes from the Chimera-64 project, but does not
 [Join your WiFi](#join-your-wifi) · [Log in with SSH](#log-in-with-ssh) ·
 [Log in without a password](#log-in-without-a-password) · [Connect to a C64](#connect-it-to-a-c64) ·
 [Plain connections](#plain-connections) · [TLS connections](#tls-connections) ·
-[Commands](#commands) · [Messages](#messages) ·
+[Fetch a page](#fetch-a-page) · [Commands](#commands) · [Messages](#messages) ·
 [Updates](#updates) · [Problems](#when-something-goes-wrong) · [Security](#how-safe-is-it) · [Limits](#limits) ·
 [Build it yourself](#build-it-yourself)
 
@@ -203,8 +203,8 @@ and press Ctrl-J once more at the end. You do not see what you type:
     Host: example.com
     Connection: close
 
-The page comes back as the server sends it, headers and HTML included. This is a connection for
-programs to use, not a web browser. It also suits BBSes and other services that offer TLS.
+The page comes back as the server sends it, headers and HTML included. To fetch
+a web page there is an easier way, [below](#fetch-a-page). It also suits BBSes and other services that offer TLS.
 
 **It needs the internet**, for the time as well as the server: certificates have dates, and the modem
 has no clock of its own. It gets the time after joining the WiFi.
@@ -215,6 +215,31 @@ certificate that it made itself is refused; use SSH for that one.
 
 **How long it takes.** 1.5 to 3.5 seconds to connect, with the servers we tried. Certificates with
 4096 bit RSA keys take longer. About 12KB of memory stay free while connected.
+
+## Fetch a page
+
+    AT$GET=https://example.com/file
+
+fetches one page or file and hangs up. The modem does the web server's side of the talking, so the
+C64 gets only the contents:
+
+    HTTP 200, 1256 bytes
+    CONNECT 19200
+    ...the contents...
+    OK
+
+- Both `https://` and `http://` work. Without either, the modem uses `https`.
+- `OK` at the end means that all of it came. `NO CARRIER` means that it was cut off.
+- If the page has moved, the modem follows, up to five times, but never from `https` to `http`.
+- **Control-C** stops it.
+- A web page comes as HTML, codes and all: the modem is not a browser. It suits text files, programs
+  and services that answer in plain text.
+
+**For programmers.** The contents start right after the line end of `CONNECT`, unchanged, every byte
+value included. Then come CR LF, `OK` and CR LF. Some servers do not tell the size in advance; the
+first line is then just `HTTP 200`. Any status outside 200 to 299 gives `HTTP 404`, for example, and
+`ERROR`, without contents. There is no flow control, so choose a [speed](#commands) that your
+program can keep up with. The whole command can be 249 characters long.
 
 ## Commands
 
@@ -232,6 +257,7 @@ Capital letters do not matter in commands. They do in user names and passwords.
 | `+++` | Back to commands without hanging up. Wait a second before and after |
 | `ATO` | Goes on with the connection |
 | `ATH` | Hangs up |
+| `AT$GET=https://host/page` | Fetches a [page or file](#fetch-a-page) |
 | `AT$KEY` | Shows the modem's public key, and makes one the first time |
 | `AT$HOSTS` | Lists the servers it knows, 12 at most |
 | `AT$FORGET=host:port` | Forgets a server |
@@ -241,7 +267,7 @@ Capital letters do not matter in commands. They do in user names and passwords.
 | `AT$UPDATE=http://...` | Installs new firmware over WiFi: see [Updates](#updates) |
 | `AT$UPDATE` | Waits for new firmware on the cable, as in programming mode. Restart the board to cancel |
 
-Control-C cancels a question or a login.
+Control-C cancels a question, a login or `AT$GET`.
 
 ## Messages
 
@@ -249,7 +275,7 @@ Control-C cancels a question or a login.
 |---|---|
 | `OK` | Done |
 | `CONNECT n` | Connected; `n` is the speed between the C64 and the modem |
-| `NO CARRIER` | The connection has ended |
+| `NO CARRIER` | The connection has ended, or was refused for the reason shown above it |
 | `NO ANSWER` | No server answers at that address and port |
 | `NO DIALTONE` | The modem is not on a WiFi network |
 | `ERROR` | The command is wrong, or it failed |
@@ -310,8 +336,11 @@ server made its own, or the modem's [list](#refresh-the-authorities) is too old.
 **`Not connected: the modem could not get the time from the internet`.** The WiFi works but the
 internet does not, or the router blocks NTP (UDP port 123).
 
+**`Not connected: the server has no TLS 1.2 with a modern cipher`.** It offers only TLS 1.3, which this
+modem does not have yet, or only outdated ciphers, which it refuses.
+
 **`NO ANSWER` from a `tls:` server that is there.** It may just be slow: dial again. If it never works,
-it may offer only TLS 1.3, or no TLS on that port.
+there may be no TLS on that port.
 
 **Characters are lost in long output.** The modem sends at full speed and cannot see when the C64 is
 busy. Choose a lower speed with `AT$BAUD`.
@@ -336,6 +365,7 @@ cryptography comes from BearSSL and poly1305-donna; the SSH code around it is ne
 - **The modem itself.** The WiFi password and the modem's key are stored in it without encryption.
   Anyone holding it can read them. Type `AT$FACTORY` before giving it away.
 - **You, if you answer `yes` without looking.** Compare the key the first time.
+- **What a server learns from `AT$GET`.** Like any web program it sends its name and version, `HushWiFi`.
 - **Anything after the server's certificate.** `tls:` proves the server's name, not that its owner is
   honest. The modem does not check whether a certificate was withdrawn before its date.
 - **Plain connections.** `ATDT host:port` is as open as it always was.
@@ -347,7 +377,8 @@ For a server on the internet, use a key, and an account that can do no harm.
 - One connection at a time, and none coming in.
 - SSH gives a login shell only: no file transfer and no port forwarding.
 - One choice of each cryptographic method in SSH, so very old or unusual servers do not work.
-- TLS 1.2 only, not 1.3.
+- TLS 1.2 only, not 1.3, and only its modern ciphers (forward secrecy, with ChaCha20 or AES-GCM).
+- `AT$GET` only fetches: no forms, no log-ins, no cookies.
 - No hardware flow control (RTS/CTS) yet, so the C64 has to keep up with the chosen speed.
 - The screen size told to the server is always 80 by 24.
 

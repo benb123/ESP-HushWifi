@@ -4,6 +4,7 @@
 //   ATDT host:port             a plain connection (port 23: telnet)
 //   ATDT ssh:user@host[:port]  a login on another computer
 //   ATDT tls:host:port         an encrypted connection, as for https
+//   AT$GET=https://host/page  fetches a page or a file
 //   AT?                        all the commands
 //
 // The library in ssh/ does the SSH part. Its callbacks run on a separate stack, where nothing
@@ -19,8 +20,8 @@
 #include "update_key.h"
 #include "certs.h"
 
-#define VERSION "1.2"
-#define BUILD 3                 // goes up with every release: WiFi updates never go back
+#define VERSION "1.3"
+#define BUILD 4                 // goes up with every release: WiFi updates never go back
 #define TEXT2(x) #x
 #define TEXT(x) TEXT2(x)
 static const char buildMark[] __attribute__((used)) = "HUSHBUILD=" TEXT(BUILD);    // sign.py looks for this
@@ -86,7 +87,7 @@ static uint8_t ring[3072];                                  // on its way to the
 static uint16_t ringAt, ringLen, ringText;                  // ringText: of these, not terminal data
 static uint8_t in[512];
 static uint16_t inAt, inLen;
-static char line[160];
+static char line[250];                                       // lineLen is a byte
 static uint8_t lineLen;
 
 static uint8_t held[64], heldLen, heldAt;                   // typed, not sent yet
@@ -351,6 +352,12 @@ static const char* startTls(const String& host, int port) {  // returns why not,
     tls = new WiFiClientSecure;
     tls->setCertStore(&authorities);
     tls->setSSLVersion(BR_TLS12, BR_TLS12);
+    // Without this the library also offers 3DES, CBC and key exchange without forward secrecy
+    static const uint16_t ciphers[] = {
+        BR_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256, BR_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+        BR_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+        BR_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, BR_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 };
+    if (!tls->setCiphers(ciphers, sizeof ciphers / sizeof *ciphers)) return "not enough memory";
     tls->setBufferSizes(16384, 512);
     tls->setTimeout(15000);
     net = tls;
@@ -365,7 +372,13 @@ static const char* startTls(const String& host, int port) {  // returns why not,
 #else
     if (tls->connect(host.c_str(), port)) return 0;
 #endif
-    switch (tls->getLastSSLError(text, sizeof text)) {
+    int error = tls->getLastSSLError(text, sizeof text);
+    if (strstr(text, "received fatal alert")) {             // the number is then the server's reason
+        if (error == 40 || error == 70 || error == 71) return "the server has no TLS 1.2 with a modern cipher";
+        snprintf(text, sizeof text, "the server refused, for reason %d", error);
+        return text;
+    }
+    switch (error) {
     case 0: return "";
     case BR_ERR_X509_NOT_TRUSTED: return "the server's certificate is not from a known authority";
     case BR_ERR_X509_EXPIRED: return "the server's certificate has expired";
@@ -375,6 +388,24 @@ static const char* startTls(const String& host, int port) {  // returns why not,
 }
 
 // ---------------------------------------------------------------- dialling
+
+static bool connectTo(const String& host, int port, bool web) {     // says so if it fails
+    const char* why = 0;
+    net->setTimeout(8000);
+    if (web) why = startTls(host, port);
+    else if (!net->connect(host.c_str(), port)) why = "";
+    if (why) {
+        closeNet();
+        if (*why) say(String("\r\nNot connected: ") + why);
+        result(*why ? "NO CARRIER" : "NO ANSWER");
+        return false;
+    }
+    if (!web) {                                             // WiFiClientSecure crashes on these
+        net->setNoDelay(true);
+        net->keepAlive(60, 10, 5);
+    }
+    return true;
+}
 
 static void dial(String to) {
     if (kind != NONE) { result("ERROR"); return; }
@@ -397,15 +428,7 @@ static void dial(String to) {
     if (c >= 0) { port = to.substring(c + 1).toInt(); to = to.substring(0, c); }
     dialed = to + ":" + port;
     if (!to.length() || port < 1 || port > 65535 || dialed.length() >= HOST_NAME) { result("ERROR"); return; }
-    net->setTimeout(8000);
-    if (web) {
-        const char* why = startTls(to, port);
-        if (why) { closeNet(); if (*why) say(String("\r\nNot connected: ") + why); result(*why ? "NO CARRIER" : "NO ANSWER"); return; }
-    } else if (!net->connect(to.c_str(), port)) { net->stop(); result("NO ANSWER"); return; }
-    if (!web) {                                             // WiFiClientSecure crashes on these
-        net->setNoDelay(true);
-        net->keepAlive(60, 10, 5);
-    }
+    if (!connectTo(to, port, web)) return;
     ringAt = ringLen = ringText = inAt = inLen = heldAt = heldLen = 0;
     dialedAt = millis();
     telnet = !secure && !web && port == 23;
@@ -418,6 +441,137 @@ static void dial(String to) {
         online = true; plus = 0; lastTyped = millis();
         result(("CONNECT " + String(set().baud)).c_str());
     }
+}
+
+// ---------------------------------------------------------------- fetching a page
+
+static bool stopped, late, ended;                           // by Control-C, by 15 seconds of silence, by the server
+static bool mayGoOn() {
+    while (Serial.available()) if (Serial.read() == 3) stopped = true;
+    return !stopped;
+}
+
+static int nextByte() {                                     // -1: no more came
+    if (inAt < inLen) return in[inAt++];
+    for (uint32_t t = millis(); mayGoOn() && millis() - t < 15000; delay(1)) {
+        bool open = net->connected();                       // asked first: the last bytes and the end can come together
+        int k = net->available();
+        if (k > 0) k = net->read(in, min(k, (int)sizeof in));
+        if (k > 0) { inAt = 1; inLen = k; return in[0]; }
+        if (!open) { ended = true; return -1; }
+    }
+    late = !stopped;
+    return -1;
+}
+
+static bool nextLine(char* to, size_t size) {               // what is too long for it is dropped
+    size_t n = 0;
+    for (int i = 0; i < 20000; i++) {
+        int c = nextByte();
+        if (c < 0) return false;
+        if (c == '\n') { while (n && (to[n - 1] == '\r' || to[n - 1] == ' ')) n--; to[n] = 0; return true; }
+        if (n < size - 1) to[n++] = c;
+    }
+    return false;
+}
+
+static bool pass(uint32_t n, bool toTheEnd) {               // from the server to the C64
+    while (toTheEnd || n--) {
+        int c = nextByte();
+        if (c < 0) return toTheEnd && !stopped && !late;
+        while (!Serial.availableForWrite()) { if (!mayGoOn()) return false; delay(1); }
+        Serial.write((uint8_t)c);
+    }
+    return true;
+}
+
+static bool passChunks() {
+    char size[20];
+    for (;;) {
+        if (!nextLine(size, sizeof size) || !isxdigit(size[0])) return false;
+        uint32_t n = strtoul(size, 0, 16);
+        if (!n) return true;
+        if (!pass(n, false) || !nextLine(size, sizeof size) || size[0]) return false;
+    }
+}
+
+static void get(String url) {
+    char text[300];                                         // a header line
+    if (kind != NONE) { result("ERROR"); return; }
+    if (WiFi.status() != WL_CONNECTED) { result("NO DIALTONE"); return; }
+    if (url.indexOf("://") < 0) url = "https://" + url;
+    bool wasWeb = false;
+    stopped = late = ended = false;
+    for (int hops = 0; hops < 6; hops++) {
+        url.replace(" ", "%20");
+        if (url.indexOf('#') >= 0) url = url.substring(0, url.indexOf('#'));
+        int start = url.indexOf("://") + 3, slash = start;
+        while (slash < (int)url.length() && url[slash] != '/' && url[slash] != '?') slash++;
+        String scheme = url.substring(0, start), host = url.substring(start, slash), path = url.substring(slash);
+        scheme.toLowerCase(); host.toLowerCase();
+        if (path[0] != '/') path = "/" + path;
+        bool web = scheme == "https://", good = web || scheme == "http://";
+        String name = host;
+        int port = web ? 443 : 80, c = host.indexOf(':');
+        if (c >= 0) { port = host.substring(c + 1).toInt(); name = host.substring(0, c); }
+        for (size_t i = 0; i < url.length(); i++) if (url[i] < 33 || url[i] > 126) good = false;
+        if (!good || !name.length() || host.indexOf('@') >= 0 || port < 1 || port > 65535) {
+            say("\r\nSay AT$GET=https://host/page, or http://"); result("ERROR"); return;
+        }
+        if (wasWeb && !web) { say("\r\nNot fetched: it leads to a page without encryption"); result("ERROR"); return; }
+        wasWeb = web;
+        inAt = inLen = 0;
+        if (!connectTo(name, port, web)) return;
+        net->print("GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nUser-Agent: HushWiFi/" VERSION
+                   "\r\nAccept: */*\r\nConnection: close\r\n\r\n");
+        int status = 0;
+        bool chunked = false, sized = false, ok = false;
+        uint32_t size = 0;
+        String next;
+        do {                                                // 1xx: another answer follows
+            if (!nextLine(text, sizeof text) || strncmp(text, "HTTP/1.", 7)) { status = 0; break; }
+            status = atoi(text + 8);
+            for (int i = 0; i < 200 && (ok = nextLine(text, sizeof text)) && text[0]; i++) {
+                char* v = strchr(text, ':');
+                if (!v) continue;
+                *v++ = 0;
+                while (*v == ' ') v++;
+                if (!strcasecmp(text, "content-length")) { sized = true; size = strtoul(v, 0, 10); }
+                else if (!strcasecmp(text, "transfer-encoding")) chunked = strcasestr(v, "chunked");
+                else if (!strcasecmp(text, "location")) next = strlen(v) < 280 ? v : "";
+            }
+            ok = ok && !text[0];
+        } while (ok && status >= 100 && status < 200);
+        if (!status || !ok) {
+            closeNet(); inAt = inLen = 0;
+            say(stopped ? "\r\nStopped" : late ? "\r\nNot fetched: the server does not answer"
+                : ended ? "\r\nNot fetched: the server hung up without an answer" : "\r\nNot fetched: the server's answer makes no sense"); result("ERROR"); return;
+        }
+        if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+            closeNet(); inAt = inLen = 0;
+            if (!next.length()) { say("\r\nNot fetched: it moved, with no usable new address"); result("ERROR"); return; }
+            int q = path.indexOf('?');
+            if (q >= 0) path = path.substring(0, q);
+            int colon = next.indexOf("://"), mark = next.indexOf('?');
+            if (colon > 0 && (mark < 0 || colon < mark)) url = next;
+            else if (next.startsWith("//")) url = scheme.substring(0, scheme.length() - 2) + next;
+            else if (next[0] == '/') url = scheme + host + next;
+            else if (next[0] == '?') url = scheme + host + path + next;
+            else url = scheme + host + path.substring(0, path.lastIndexOf('/') + 1) + next;
+            continue;
+        }
+        say("\r\nHTTP " + String(status));
+        if (status < 200 || status > 299) { closeNet(); inAt = inLen = 0; result("ERROR"); return; }
+        if (status == 204) { chunked = false; sized = true; size = 0; }
+        if (sized && !chunked) say(", " + String(size) + " bytes");
+        result(("CONNECT " + String(set().baud)).c_str());
+        ok = chunked ? passChunks() : pass(size, !sized);
+        closeNet(); inAt = inLen = 0;
+        result(ok ? "OK" : "NO CARRIER");                   // OK: all of it came
+        return;
+    }
+    say("\r\nNot fetched: it was sent on too many times");
+    result("ERROR");
 }
 
 // ---------------------------------------------------------------- commands
@@ -468,6 +622,7 @@ static const char help[] PROGMEM =
     "\r\nATDT host:port     connect"
     "\r\nATDT ssh:user@host log in with SSH"
     "\r\nATDT tls:host:port connect with TLS"
+    "\r\nAT$GET=https://host/page"
     "\r\n+++ ATO ATH        pause, go on, hang up"
     "\r\nAT$KEY             this modem's public key,"
     "\r\n                   for authorized_keys"
@@ -637,6 +792,7 @@ static void command(String t) {
             return;
         }
     }
+    else if (up.startsWith("$GET=")) { get(arg); return; }
     else if (up == "$KEY") { showKey(); return; }
     else if (up == "$HOSTS") {
         for (int i = 0; i < HOSTS; i++) if (set().hosts[i].name[0]) {

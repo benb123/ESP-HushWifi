@@ -60,8 +60,8 @@ its own, the one that the Arduino core has for BearSSL. It has not run on an ESP
 
 Over WiFi, in Chimera-HushWiFi, the login takes 0.7 s from dialling to the shell at 160MHz, and
 28KB of memory stay free during a session. `esp8266/modemtest.py` tests a running modem over its
-serial port, against a temporary server on the computer, `esp8266/updatetest.py` its updates, and
-`esp8266/tlstest.py` its TLS, against public web servers.
+serial port, against a temporary server on the computer, `esp8266/updatetest.py` its updates,
+`esp8266/tlstest.py` its TLS, against public web servers, and `esp8266/gettest.py` its `AT$GET`.
 
 `esp8266/build.sh sshbench` builds that test with the Arduino tools, and `esp8266/sshbench.py` is the
 computer's end of it.
