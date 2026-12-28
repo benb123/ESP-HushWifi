@@ -33,7 +33,7 @@ def at(cmd, want=rb"\r\n(OK|ERROR)\r\n", t=10):
     quiet(0.1); s.write(cmd.encode() + b"\r"); return until(want, t).decode("latin1")
 
 lan = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); lan.connect(("192.0.2.1", 9)); IP = lan.getsockname()[0]; lan.close()
-def path(n): return os.path.join(folder, n)
+def path(n): return os.path.abspath(os.path.join(folder, n))    # sshd looks for a relative path in the home folder
 def server(key="hk", number=0):
     if not os.path.exists(path(key)): subprocess.run(["ssh-keygen", "-q", "-t", "ecdsa", "-b", "256", "-N", "", "-f", path(key)], check=True)
     if not number:
