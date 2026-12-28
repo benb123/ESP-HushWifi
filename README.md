@@ -1,4 +1,4 @@
-# Chimera-HushWiFi
+# ESP-HushWiFi
 
 **A WiFi modem for the Commodore 64, and other old computers, that speaks SSH and TLS 1.3.** It is
 firmware for the ESP8266, a WiFi chip that costs a few dollars. The modem does all the encryption,
