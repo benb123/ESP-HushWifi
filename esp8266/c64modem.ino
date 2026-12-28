@@ -20,8 +20,8 @@
 #include "update_key.h"
 #include "certs.h"
 
-#define VERSION "1.6"
-#define BUILD 7                 // goes up with every release: WiFi updates never go back
+#define VERSION "1.7"
+#define BUILD 8                 // goes up with every release: WiFi updates never go back
 #define TEXT2(x) #x
 #define TEXT(x) TEXT2(x)
 static const char buildMark[] __attribute__((used)) = "HUSHBUILD=" TEXT(BUILD);    // sign.py looks for this
@@ -33,6 +33,10 @@ make_stack_thunk(ssh_input);
 make_stack_thunk(ssh_pending);
 int thunk_ssh_check_signature(const uint8_t*, const uint8_t*, const uint8_t*);
 make_stack_thunk(ssh_check_signature);
+int thunk_ssh_make_key(const void*, size_t, uint8_t*);
+int thunk_ssh_public_blob(const uint8_t*, uint8_t*);
+make_stack_thunk(ssh_make_key);
+make_stack_thunk(ssh_public_blob);
 void thunk_tls13_init(tls13_client*, const tls13_config*, const uint8_t*);
 size_t thunk_tls13_input(tls13_client*, const uint8_t*, size_t);
 size_t thunk_tls13_write(tls13_client*, const uint8_t*, size_t);
@@ -732,13 +736,17 @@ static void showKey() {
         uint8_t seed[64];
         if (WiFi.status() != WL_CONNECTED) { say("\r\nJoin a WiFi network first: the key needs its randomness\r\n"); result("ERROR"); return; }
         randomSeed64(seed);
-        set().haveKey = ssh_make_key(seed, sizeof seed, set().key);
+        stack_thunk_add_ref();
+        set().haveKey = thunk_ssh_make_key(seed, sizeof seed, set().key);
+        stack_thunk_del_ref();
         memset(seed, 0, sizeof seed);
         if (!set().haveKey || !save()) { result("ERROR"); return; }
     }
     uint8_t blob[SSH_KEY_BLOB];
     String t = "\r\necdsa-sha2-nistp256 ";
-    ssh_public_blob(set().key, blob);
+    stack_thunk_add_ref();                                  // on the ordinary stack an interrupt at its deepest point was too much
+    thunk_ssh_public_blob(set().key, blob);
+    stack_thunk_del_ref();
     base64(blob, sizeof blob, t, true);
     say(t + " hushwifi\r\n");
     result("OK");

@@ -13,7 +13,7 @@ and TLS ones, as for `https`. It comes from the Chimera-64 project, but does not
 > **This is an early version.** It has been tested on one ESP8266, an ESP-01, with a computer in the
 > C64's place: over WiFi it logs in to a real OpenSSH server in under a second, and passes long
 > output at the full 19200 baud without losing a byte. Its serial port works at every speed from 300 to
-> 115200 baud. It has not been wired to a real C64 yet, and nobody outside the project has reviewed the security. Try it at home first.
+> 115200 baud. It has been used from a real C64 with a computer passing the bytes on, but not wired to one directly yet, and nobody outside the project has reviewed the security. Try it at home first.
 
 **Contents:** [What you need](#what-you-need) · [Install](#install-the-firmware) ·
 [Join your WiFi](#join-your-wifi) · [Log in with SSH](#log-in-with-ssh) ·
@@ -35,8 +35,8 @@ and TLS ones, as for `https`. It comes from the Chimera-64 project, but does not
 
 ## Install the firmware
 
-You need the firmware file `c64modem.ino.bin` ([build it](#build-it-yourself)) and Espressif's
-`esptool`, version 4:
+You need the firmware, `ESP-HushWiFi-1.7.bin` or newer, from the [latest release](https://github.com/benb123/ESP-HushWifi/releases/latest)
+(or [build it](#build-it-yourself): it is then called `c64modem.ino.bin`), and Espressif's `esptool`, version 4:
 
     pip install "esptool<5"
 
@@ -56,7 +56,7 @@ You need the firmware file `c64modem.ino.bin` ([build it](#build-it-yourself)) a
 
 **3. Write it.** Use your own port name:
 
-    esptool.py --port /dev/cu.usbserial-1130 --baud 115200 write_flash --flash_mode dout --flash_size detect 0 c64modem.ino.bin
+    esptool.py --port /dev/cu.usbserial-1130 --baud 115200 write_flash --flash_mode dout --flash_size detect 0 ESP-HushWiFi-1.7.bin
 
 For an ESP-01 on an adapter without automatic reset, add `--before no_reset` in front of
 `write_flash`. If `esptool` then fails, plug the chip in again before the next try: such an adapter
@@ -303,7 +303,7 @@ modem makes the server wait. You can also press the keys yourself, to stop a lon
 ## Updates
 
 The modem can fetch new firmware over WiFi, so it does not have to come out of the C64. Put the
-signed file, `hushwifi.bin`, on any computer in your network. In its folder, start a small web
+signed file, `hushwifi.bin` from the [latest release](https://github.com/benb123/ESP-HushWifi/releases/latest), on any computer in your network. In its folder, start a small web
 server:
 
     python3 -m http.server 8000
@@ -326,6 +326,8 @@ when losing power would leave it without working firmware. The cable can then st
 repeat the command; this can happen after flashing over the cable.
 
 ## When something goes wrong
+
+**`AT$KEY` restarts the modem.** Versions up to 1.6 had this fault. Install 1.7 or newer.
 
 **Nothing on the screen.** On an ESP-01 adapter, check that the switch is on UART, not PROG, then
 plug it in again. Check the speed: 19200 unless you changed it. Swap RX and TX. A few odd
@@ -427,7 +429,7 @@ downloads the two cryptography libraries. The firmware is then
     python3 esp8266/sign.py --keygen
 
 The build then also makes the signed `build/esp8266/out/hushwifi.bin`. Put the first one on over the
-cable, as a modem with someone else's firmware will refuse yours. Keep `~/.hushwifi/signing.pem`
+cable, as a modem with someone else's firmware, the releases' too, will refuse yours. Keep `~/.hushwifi/signing.pem`
 safe and private: anyone who has it can put firmware on your modems, and without it you need the
 cable. For each new version, raise `VERSION` and `BUILD` in `c64modem.ino`.
 

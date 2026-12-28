@@ -316,13 +316,18 @@ def seen():
 def flip(i): return lambda at, d: d if not at <= i < at + len(d) else d[:i - at] + bytes([d[i - at] ^ 1 << i % 8]) + d[i - at + 1:]
 def t_middle_changes_any_byte():
     data, up = seen()
+    missed = []
     def one(i):
-        r = middle(flip(i))
+        total = [0]
+        def change(at, d): total[0] = at + len(d); return flip(i)(at, d)
+        r = middle(change)
+        if i >= total[0]: missed.append(i); assert r[:2] == (0, PAGE), r; return     # the signature's length varies: no byte i this time
         if i == 2: return                                   # the version in the header of the first record: nobody checks it
         assert r[0] != 0, "byte %d of %d changed, and nobody noticed" % (i, len(data))
         assert PAGE.startswith(r[1]), "wrong data came through"
     places = list(range(0, 200)) + random.Random(2).sample(range(200, len(data) - 100), 200) + list(range(len(data) - 100, len(data)))
-    list(POOL.map(one, places)); return "%d places of %d" % (len(places), len(data))
+    list(POOL.map(one, places)); assert all(i >= len(data) - 8 for i in missed) and len(missed) < 8, missed
+    return "%d places of %d" % (len(places) - len(missed), len(data))
 def t_middle_changes_our_bytes():
     data, up = seen(); n = len(up)
     hello = 5 + struct.unpack(">H", up[3:5])[0]

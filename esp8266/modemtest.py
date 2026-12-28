@@ -130,6 +130,11 @@ def t_plain():
     s.write(bytes(range(256)) * 4); until(rb"NO CARRIER\r\n", 10)
     assert heard == [bytes(range(256)) * 4]
 
+def t_key_again():
+    """AT$KEY used the small stack: an interrupt at its deepest point restarted the modem, once in four times"""
+    first = at("AT$KEY", t=15)
+    for i in range(40): assert at("AT$KEY", t=15) == first, i
+
 def main():
     global PORT
     tests = [(k[2:], f) for k, f in globals().items() if k.startswith("t_") and (not words or any(w in k for w in words))]

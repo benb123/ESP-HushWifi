@@ -393,9 +393,18 @@ int ssh_make_key(const void* seed, size_t seedLen, uint8_t key[32]) {
     br_hmac_drbg_context rng;
     if (seedLen < 32) return 0;
     br_hmac_drbg_init(&rng, &br_sha256_vtable, seed, seedLen);
-    size_t n = br_ec_keygen(&rng.vtable, &br_ec_p256_m15, 0, key, BR_EC_secp256r1);
+    // Not br_ec_keygen(): in the Arduino core it reads the curve's order from flash by bytes, which the ESP8266 can't
+    static const uint8_t order[32] = {
+        0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51 };
+    uint8_t any;
+    do {                                                    // a number from 1 to order - 1, each as likely
+        br_hmac_drbg_generate(&rng, key, 32);
+        any = 0;
+        for (int i = 0; i < 32; i++) any |= key[i];
+    } while (!any || memcmp(key, order, 32) >= 0);
     wipe(&rng, sizeof rng);
-    return n == 32;
+    return 1;
 }
 
 static void wmpint(writer* w, const uint8_t* p, size_t n) {

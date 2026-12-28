@@ -16,7 +16,8 @@ so any terminal program that can use a Hayes modem can log in to a Linux compute
 *Hush* is for SSH.
 
 > **An early version.** The modem works: its serial port is tested at every speed from 300 to 115200
-> baud, on an ESP-01 connected to a computer. The one step not tried yet is wiring it to a real C64.
+> baud, on an ESP-01 connected to a computer. It has logged in from a real C64 with a computer passing the
+> bytes on; wiring it to one directly is not tried yet.
 > Nobody outside the project has reviewed its security.
 
 ## Features
@@ -36,9 +37,9 @@ so any terminal program that can use a Hayes modem can log in to a Linux compute
 **[The user guide](HUSHWIFI.md)** has everything: what to buy, how to install, connecting a C64, the
 messages, and what to do when something goes wrong. In short:
 
-1. Build the firmware with `esp8266/build.sh` ([what that needs](HUSHWIFI.md#build-it-yourself)).
-2. Write `build/esp8266/out/c64modem.ino.bin` to the board with `esptool`
-   ([how](HUSHWIFI.md#install-the-firmware)).
+1. Download the firmware, `ESP-HushWiFi-….bin`, from the [latest release](https://github.com/benb123/ESP-HushWifi/releases/latest)
+   (or [build it yourself](HUSHWIFI.md#build-it-yourself)).
+2. Write it to the board with `esptool` ([how](HUSHWIFI.md#install-the-firmware)).
 3. Open a terminal program at 19200 baud, type `AT$WIFI` and choose your network.
 4. `ATDT ssh:you@your-computer`
 
