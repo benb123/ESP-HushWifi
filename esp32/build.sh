@@ -19,7 +19,11 @@ cp deps/bearssl/inc/*.h deps/bearssl/src/inner.h deps/bearssl/src/config.h "$dir
     cp "deps/bearssl/src/$f" "$dir/src/bearssl/$(echo "$f" | tr / _)"
 done
 python3 esp32/dynamic.py "$dir/src/bearssl/x509_x509_minimal.c"
-"$CLI" compile -b "esp32:esp32:$chip:PartitionScheme=min_spiffs" --warnings default --output-dir "$out" "$dir"
+# Without this, the names of folders on this computer end up in the firmware. --clean: they would
+# also come from the Arduino library as it was built before
+hide="-fmacro-prefix-map=$HOME=."
+"$CLI" compile --clean -b "esp32:esp32:$chip:PartitionScheme=min_spiffs" --build-property "compiler.c.extra_flags=$hide" \
+    --build-property "compiler.cpp.extra_flags=$hide" --warnings default --output-dir "$out" "$dir"
 if [ -f "${HUSHWIFI_KEY:-$HOME/.hushwifi/signing.pem}" ]; then
     python3 esp8266/sign.py "$out/modem.ino.bin" "$out/hushwifi-$chip.bin"
 fi
