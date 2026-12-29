@@ -698,6 +698,34 @@ static void showKey() {
     result("OK");
 }
 
+// AT$SELECT: other devices share the serial wires. The modem lets go of them, selects one by pulling its
+// two pins LOW, and does not listen until a break: the line LOW for 250ms. What the others are sent can
+// have any speed, but no byte holds the line LOW for that long.
+#define BREAK_MS 250
+static volatile uint32_t lastEdge;
+static void IRAM_ATTR onEdge() { lastEdge = millis(); }
+static void selectOther(int n) {
+    const uint8_t pins[2] = { SELECT_A, SELECT_B };
+    result("OK");
+    Serial.flush(); delay(20);
+    Serial.end();
+    pinMode(SERIAL_TX, INPUT);                              // off the wire before anyone else is on it
+    pinMode(SERIAL_RX, INPUT_PULLUP);
+    for (int i = 0; i < 2; i++) if (n >> i & 1) { digitalWrite(pins[i], LOW); pinMode(pins[i], OUTPUT); }
+    lastEdge = millis();
+    attachInterrupt(digitalPinToInterrupt(SERIAL_RX), onEdge, CHANGE);
+    // Signed: an edge between the two reads can be the later one
+    while (digitalRead(SERIAL_RX) || (int32_t)(millis() - lastEdge) < BREAK_MS) delay(5);
+    detachInterrupt(digitalPinToInterrupt(SERIAL_RX));
+    for (int i = 0; i < 2; i++) pinMode(pins[i], INPUT_PULLUP);
+    while (!digitalRead(SERIAL_RX)) delay(1);               // the end of the break
+    delay(20);
+    typedLen = 0; paused = false;
+    Serial.setRxBufferSize(1024);
+    Serial.begin(set().baud);
+    result("OK");
+}
+
 static const char help[] PROGMEM =
     "\r\nAT$WIFI            choose a network"
     "\r\nATDT host:port     connect"
@@ -711,6 +739,8 @@ static const char help[] PROGMEM =
     "\r\nAT$BAUD=19200      300 to 115200"
     "\r\nAT$FLOW=1          Control-S and Control-Q"
     "\r\n                   pause the modem; 0: off"
+    "\r\nAT$SELECT=1        to another device, 1 to 3;"
+    "\r\n                   a break comes back"
     "\r\nAT$UPDATE=http://host/hushwifi.bin"
     "\r\nATE0 ATE1 ATI AT$FACTORY\r\n";
 
@@ -884,6 +914,10 @@ static void command(String t) {
         set().flags = (set().flags & ~FLOW) | (up == "$FLOW=1" ? FLOW : 0);
         paused = false;
         ok = save();
+    }
+    else if (up.startsWith("$SELECT=") && up.length() == 9 && up[8] >= '0' && up[8] <= '3' && kind == NONE) {
+        selectOther(up[8] - '0');                           // back after a break, and has said OK
+        return;
     }
     else if (up == "$KEY") { showKey(); return; }
     else if (up == "$HOSTS") {
@@ -1071,6 +1105,7 @@ static void serveConnection() {
 }
 
 void setup() {
+    pinMode(SELECT_A, INPUT_PULLUP); pinMode(SELECT_B, INPUT_PULLUP);
     boardStart();
     Serial.setRxBufferSize(1024);
     Serial.begin(19200);

@@ -264,6 +264,7 @@ Capital letters do not matter in commands. They do in user names and passwords.
 | `AT$FORGET=host:port` | Forgets a server |
 | `AT$BAUD=n` | Changes the speed, 300 to 115200. `OK` still comes at the old speed. Remembered |
 | `AT$FLOW=1`, `AT$FLOW=0` | [Flow control](#flow-control) on or off. Off at first. Remembered |
+| `AT$SELECT=n` | Hands the serial wires to [another device](#share-the-serial-port), 1 to 3 |
 | `ATE0`, `ATE1` | Does not show, or shows, the commands you type |
 | `AT$FACTORY` | Erases the network, its password, the key and the known servers |
 | `AT$UPDATE=http://...` | Installs new firmware over WiFi: see [Updates](#updates) |
@@ -288,6 +289,42 @@ modem makes the server wait. You can also press the keys yourself, to stop a lon
   codes out of what your device sends, so they do not reach the server either. Editors such as `nano`
   use them.
 - **If the screen stays silent**, press Control-Q. When no connection is open, Return works too.
+
+### Share the serial port
+
+Up to three other devices can use the same serial wires as the modem, one at a time:
+
+    AT$SELECT=1
+
+The modem answers `OK`, lets go of its TX pin and ignores what it hears. Then it pulls one or both of its
+two select pins LOW:
+
+| | Select A | Select B |
+|---|---|---|
+| ESP8266 | GPIO0 | GPIO2 |
+| ESP32 | GPIO25 | GPIO26 |
+| Modem in use, `AT$SELECT=0` | HIGH | HIGH |
+| `AT$SELECT=1` | LOW | HIGH |
+| `AT$SELECT=2` | HIGH | LOW |
+| `AT$SELECT=3` | LOW | LOW |
+
+**To get the modem back, send a break:** hold the line LOW for 300ms or more. Most serial ports and terminal programs
+can do that. The modem deselects the other device, and says `OK` at its own speed when the break is over.
+It works whatever speed the other device uses, and no ordinary data looks like it. The modem stays on
+your WiFi all the time.
+
+- **One or two other devices** need no extra parts if each has an enable input that works on LOW: connect
+  it to Select A or Select B, and use only `1` and `2`.
+- **Three devices** need a decoder such as half a 74HC139: Select A to its A input, Select B to its B input. Its
+  output Y2 is then for `1`, Y1 for `2` and Y0 for `3`.
+- **A device that is not selected must let go of the modem's TX wire**, not just be silent.
+- **The selected device hears the break too.** Nearly all ignore it.
+- **Fit a 10k resistor to 3.3V on both select pins.** An ESP8266 does not start with GPIO0 or GPIO2 LOW.
+- **Fit about 470 ohms between the modem's TX pin and the shared wire.** The select pins may flicker while
+  the chip starts, and a device could answer for a moment.
+- Hang up first: during a connection the answer is `ERROR`.
+- `AT$SELECT=0` only lets go of the wires, for a device that is selected in another way.
+- **Nothing is remembered.** After a power failure the modem is the one in use.
 
 ## Messages
 

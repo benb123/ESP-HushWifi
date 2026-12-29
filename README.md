@@ -88,6 +88,7 @@ messages, and what to do when something goes wrong. In short, for an ESP8266:
 | `AT$FORGET=host:port` | Forgets a server |
 | `AT$BAUD=n` | Changes the speed, 300 to 115200 |
 | `AT$FLOW=1`, `AT$FLOW=0` | Lets the terminal pause the modem with Control-S and Control-Q, or not |
+| `AT$SELECT=n` | Hands the serial wires to [another device](HUSHWIFI.md#share-the-serial-port) |
 | `ATE0`, `ATE1` | Does not show, or shows, the commands you type |
 | `AT$UPDATE=http://host/hushwifi.bin` | Installs new firmware over WiFi |
 | `AT$UPDATE` | Waits for new firmware on the cable |

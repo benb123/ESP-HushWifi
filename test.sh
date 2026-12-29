@@ -11,7 +11,7 @@ if [ ! -x $PY ]; then python3 -m venv build/venv && $PY -m pip install -q -r req
 bad=0
 if [ $# -gt 0 ]; then
     mkdir -p build/test/modem
-    for t in updatetest speedtest flowtest gettest tlstest; do echo "--- $t"; $PY esp8266/$t.py "$1" || bad=1; done
+    for t in updatetest speedtest flowtest selecttest gettest tlstest; do echo "--- $t"; $PY esp8266/$t.py "$1" || bad=1; done
     echo "--- modemtest"; $PY esp8266/modemtest.py "$1" build/test/modem || bad=1
 else
     ./build.sh san || exit 1

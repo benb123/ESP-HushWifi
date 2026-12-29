@@ -38,6 +38,10 @@ int os_get_random(unsigned char* buf, size_t len);
 }
 
 typedef WiFiClient Net;
+#define SELECT_A 0                                          // AT$SELECT: the two free pins of an ESP-01.
+#define SELECT_B 2                                          // both must be HIGH as the chip starts
+#define SERIAL_TX 1
+#define SERIAL_RX 3
 #define boardStart()
 #define boardNumber() ESP.getChipId()
 #define largestPiece() ESP.getMaxFreeBlockSize()

@@ -13,13 +13,21 @@
 
 #if CONFIG_IDF_TARGET_ESP32
 #define CHIP "esp32"
+#define SELECT_A 25                                         // AT$SELECT: two pins that do nothing as the chip starts
+#define SELECT_B 26
 #elif CONFIG_IDF_TARGET_ESP32S3
 #define CHIP "esp32s3"
+#define SELECT_A 4
+#define SELECT_B 5
 #elif CONFIG_IDF_TARGET_ESP32C3
 #define CHIP "esp32c3"
+#define SELECT_A 4
+#define SELECT_B 5
 #else
 #error "no ESP-HushWiFi for this chip yet"
 #endif
+#define SERIAL_TX TX
+#define SERIAL_RX RX
 #define CHIP_MARK " " CHIP                                  // sign.py: firmware for which chip
 #define UPDATE_TEXT "HushWiFi update 1 " CHIP               // so that one chip refuses another's firmware
 #define UPDATE_MAX 1900000
