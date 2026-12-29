@@ -264,7 +264,8 @@ Capital letters do not matter in commands. They do in user names and passwords.
 | `AT$FORGET=host:port` | Forgets a server |
 | `AT$BAUD=n` | Changes the speed, 300 to 115200. `OK` still comes at the old speed. Remembered |
 | `AT$FLOW=1`, `AT$FLOW=0` | [Flow control](#flow-control) on or off. Off at first. Remembered |
-| `AT$SELECT=n` | Hands the serial wires to [another device](#share-the-serial-port), 1 to 3 |
+| `AT$SELECT=n` | Selects one of [four other devices](#share-the-wires), 0 to 3 |
+| `AT$HIGHZ`, `AT$HIGHZ=n` | Leaves the serial port to another device, until a break |
 | `ATE0`, `ATE1` | Does not show, or shows, the commands you type |
 | `AT$FACTORY` | Erases the network, its password, the key and the known servers |
 | `AT$UPDATE=http://...` | Installs new firmware over WiFi: see [Updates](#updates) |
@@ -290,41 +291,42 @@ modem makes the server wait. You can also press the keys yourself, to stop a lon
   use them.
 - **If the screen stays silent**, press Control-Q. When no connection is open, Return works too.
 
-### Share the serial port
+### Share the wires
 
-Up to three other devices can use the same serial wires as the modem, one at a time:
-
-    AT$SELECT=1
-
-The modem answers `OK`, lets go of its TX pin and ignores what it hears. Then it pulls one or both of its
-two select pins LOW:
+The modem can switch between up to four other devices on the same board, with two pins:
 
 | | Select A | Select B |
 |---|---|---|
 | ESP8266 | GPIO0 | GPIO2 |
 | ESP32 | GPIO25 | GPIO26 |
-| Modem in use, `AT$SELECT=0` | HIGH | HIGH |
-| `AT$SELECT=1` | LOW | HIGH |
-| `AT$SELECT=2` | HIGH | LOW |
-| `AT$SELECT=3` | LOW | LOW |
+| Device 0, also after power-up | HIGH | HIGH |
+| Device 1 | LOW | HIGH |
+| Device 2 | HIGH | LOW |
+| Device 3 | LOW | LOW |
 
-**To get the modem back, send a break:** hold the line LOW for 300ms or more. Most serial ports and terminal programs
-can do that. The modem deselects the other device, and says `OK` at its own speed when the break is over.
-It works whatever speed the other device uses, and no ordinary data looks like it. The modem stays on
-your WiFi all the time.
+**A device with wires of its own**, such as SPI: `AT$SELECT=1`. The modem stays in use.
 
-- **One or two other devices** need no extra parts if each has an enable input that works on LOW: connect
-  it to Select A or Select B, and use only `1` and `2`.
-- **Three devices** need a decoder such as half a 74HC139: Select A to its A input, Select B to its B input. Its
-  output Y2 is then for `1`, Y1 for `2` and Y0 for `3`.
+**A device on the modem's serial wires:** `AT$HIGHZ=1`. The modem answers `OK`, lets go of its TX pin, ignores
+what it hears, and selects the device. `AT$HIGHZ` alone does the same without changing the selection.
+
+**To get the modem back, send a break:** hold the line LOW for 15ms or more. Most serial ports and terminal
+programs can do that. The modem goes back to the device that `AT$SELECT` chose, and says `OK` at its own
+speed when the break is over. It works at any speed of the other device from 1200 baud, as no
+byte is that long. At 300 or 600 baud ordinary data would bring the modem back.
+The modem stays on your WiFi all the time.
+
+- **Four devices** need a decoder such as half a 74HC139: Select A to its A input, Select B to its B input. Its
+  outputs Y3, Y2, Y1 and Y0 are then for devices 0, 1, 2 and 3, LOW for the one in use.
+- **One or two** need no extra parts if each has an enable input that works on LOW: connect it to Select A
+  or Select B, and use only `1` and `2`. Then 0 is none.
+- **Device 0 must not be on the serial wires**, as it is selected while the modem starts.
 - **A device that is not selected must let go of the modem's TX wire**, not just be silent.
 - **The selected device hears the break too.** Nearly all ignore it.
 - **Fit a 10k resistor to 3.3V on both select pins.** An ESP8266 does not start with GPIO0 or GPIO2 LOW.
 - **Fit about 470 ohms between the modem's TX pin and the shared wire.** The select pins may flicker while
   the chip starts, and a device could answer for a moment.
-- Hang up first: during a connection the answer is `ERROR`.
-- `AT$SELECT=0` only lets go of the wires, for a device that is selected in another way.
-- **Nothing is remembered.** After a power failure the modem is the one in use.
+- Hang up before `AT$HIGHZ`: during a connection the answer is `ERROR`.
+- **Nothing is remembered.** After a power failure the modem and device 0 are in use.
 
 ## Messages
 

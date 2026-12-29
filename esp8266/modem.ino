@@ -698,32 +698,46 @@ static void showKey() {
     result("OK");
 }
 
-// AT$SELECT: other devices share the serial wires. The modem lets go of them, selects one by pulling its
-// two pins LOW, and does not listen until a break: the line LOW for 250ms. What the others are sent can
-// have any speed, but no byte holds the line LOW for that long.
-#define BREAK_MS 250
+// AT$SELECT: two pins that say which of four other devices is in use. 0, as at the start: both HIGH.
+// LOW is driven, HIGH is left to the pull-ups: GPIO0 of an ESP8266 may have a button to GND.
+static uint8_t selected;
+static void selectDevice(int n) {
+    const uint8_t pins[2] = { SELECT_A, SELECT_B };
+    for (int i = 0; i < 2; i++) {
+        if (n >> i & 1) { digitalWrite(pins[i], LOW); pinMode(pins[i], OUTPUT); }
+        else pinMode(pins[i], INPUT_PULLUP);
+    }
+}
+
+// AT$HIGHZ: another device uses the serial wires. The modem lets go of them, and does not listen until a
+// break: the line LOW for 10ms. No byte holds it LOW for that long at 1200 baud (7.5ms) or faster,
+// whatever the speed of the other one. n is the device to select meanwhile.
+#define BREAK_MS 10
 static volatile uint32_t lastEdge;
 static void IRAM_ATTR onEdge() { lastEdge = millis(); }
-static void selectOther(int n) {
-    const uint8_t pins[2] = { SELECT_A, SELECT_B };
+static void letGo(int n) {
     result("OK");
-    Serial.flush(); delay(20);
+    Serial.flush(); delay(2);
     Serial.end();
     pinMode(SERIAL_TX, INPUT);                              // off the wire before anyone else is on it
     pinMode(SERIAL_RX, INPUT_PULLUP);
-    for (int i = 0; i < 2; i++) if (n >> i & 1) { digitalWrite(pins[i], LOW); pinMode(pins[i], OUTPUT); }
+    selectDevice(n);
     lastEdge = millis();
     attachInterrupt(digitalPinToInterrupt(SERIAL_RX), onEdge, CHANGE);
     // Signed: an edge between the two reads can be the later one
-    while (digitalRead(SERIAL_RX) || (int32_t)(millis() - lastEdge) < BREAK_MS) delay(5);
+    while (digitalRead(SERIAL_RX) || (int32_t)(millis() - lastEdge) < BREAK_MS) delay(1);
     detachInterrupt(digitalPinToInterrupt(SERIAL_RX));
-    for (int i = 0; i < 2; i++) pinMode(pins[i], INPUT_PULLUP);
+    selectDevice(selected);                                 // the other one off before we are back
     while (!digitalRead(SERIAL_RX)) delay(1);               // the end of the break
-    delay(20);
     typedLen = 0; paused = false;
     Serial.setRxBufferSize(1024);
     Serial.begin(set().baud);
     result("OK");
+}
+
+// The 0 to 3 after a command's =, or -1
+static int deviceNumber(const String& up, unsigned at) {
+    return up.length() == at + 1 && up[at] >= '0' && up[at] <= '3' ? up[at] - '0' : -1;
 }
 
 static const char help[] PROGMEM =
@@ -739,8 +753,10 @@ static const char help[] PROGMEM =
     "\r\nAT$BAUD=19200      300 to 115200"
     "\r\nAT$FLOW=1          Control-S and Control-Q"
     "\r\n                   pause the modem; 0: off"
-    "\r\nAT$SELECT=1        to another device, 1 to 3;"
-    "\r\n                   a break comes back"
+    "\r\nAT$SELECT=0        select a device, 0 to 3"
+    "\r\nAT$HIGHZ AT$HIGHZ=1"
+    "\r\n                   leave the serial port to"
+    "\r\n                   a device until a break"
     "\r\nAT$UPDATE=http://host/hushwifi.bin"
     "\r\nATE0 ATE1 ATI AT$FACTORY\r\n";
 
@@ -915,9 +931,15 @@ static void command(String t) {
         paused = false;
         ok = save();
     }
-    else if (up.startsWith("$SELECT=") && up.length() == 9 && up[8] >= '0' && up[8] <= '3' && kind == NONE) {
-        selectOther(up[8] - '0');                           // back after a break, and has said OK
-        return;
+    else if (up.startsWith("$SELECT=")) {
+        int n = deviceNumber(up, 8);
+        ok = n >= 0;
+        if (ok) selectDevice(selected = n);
+    }
+    else if (up == "$HIGHZ" || up.startsWith("$HIGHZ=")) {
+        int n = up == "$HIGHZ" ? selected : deviceNumber(up, 7);
+        if (n >= 0 && kind == NONE) { letGo(n); return; }   // back after a break, and has said OK
+        ok = false;
     }
     else if (up == "$KEY") { showKey(); return; }
     else if (up == "$HOSTS") {
@@ -1105,7 +1127,7 @@ static void serveConnection() {
 }
 
 void setup() {
-    pinMode(SELECT_A, INPUT_PULLUP); pinMode(SELECT_B, INPUT_PULLUP);
+    selectDevice(0);
     boardStart();
     Serial.setRxBufferSize(1024);
     Serial.begin(19200);
