@@ -266,6 +266,7 @@ Capital letters do not matter in commands. They do in user names and passwords.
 | `AT$FLOW=1`, `AT$FLOW=0` | [Flow control](#flow-control) on or off. Off at first. Remembered |
 | `AT$SELECT=n` | Selects one of [four other devices](#share-the-wires), 0 to 3 |
 | `AT$HIGHZ`, `AT$HIGHZ=n` | Leaves the serial port to another device, until a break |
+| `AT$BRKMS=n` | How long that [break](#share-the-wires) is: 1, 2, 10 or 40 ms. 10 at first. Remembered |
 | `ATE0`, `ATE1` | Does not show, or shows, the commands you type |
 | `AT$FACTORY` | Erases the network, its password, the key and the known servers |
 | `AT$UPDATE=http://...` | Installs new firmware over WiFi: see [Updates](#updates) |
@@ -309,11 +310,21 @@ The modem can switch between up to four other devices on the same board, with tw
 **A device on the modem's serial wires:** `AT$HIGHZ=1`. The modem answers `OK`, lets go of its TX pin, ignores
 what it hears, and selects the device. `AT$HIGHZ` alone does the same without changing the selection.
 
-**To get the modem back, send a break:** hold the line LOW for 15ms or more. Most serial ports and terminal
+**To get the modem back, send a break:** hold the line LOW for 12ms or more. Most serial ports and terminal
 programs can do that. The modem goes back to the device that `AT$SELECT` chose, and says `OK` at its own
-speed when the break is over. It works at any speed of the other device from 1200 baud, as no
-byte is that long. At 300 or 600 baud ordinary data would bring the modem back.
+speed when the break is over. A break is longer than any byte, so ordinary data does not look like one.
 The modem stays on your WiFi all the time.
+
+**The length of the break** has to suit the speed of the other device, not the modem's. `AT$BRKMS=n` sets it:
+
+| The other device's speed | n |
+|---|---|
+| 300 baud and faster | 40 |
+| 1200 baud and faster | 10, as it is at first |
+| 9600 baud and faster | 2 |
+| 19200 baud and faster, and MIDI | 1 |
+
+Send a break at least 2ms longer than `n`.
 
 - **Four devices** need a decoder such as half a 74HC139: Select A to its A input, Select B to its B input. Its
   outputs Y3, Y2, Y1 and Y0 are then for devices 0, 1, 2 and 3, LOW for the one in use.
@@ -326,7 +337,7 @@ The modem stays on your WiFi all the time.
 - **Fit about 470 ohms between the modem's TX pin and the shared wire.** The select pins may flicker while
   the chip starts, and a device could answer for a moment.
 - Hang up before `AT$HIGHZ`: during a connection the answer is `ERROR`.
-- **Nothing is remembered.** After a power failure the modem and device 0 are in use.
+- **The selection is not remembered.** After a power failure the modem and device 0 are in use.
 
 ## Messages
 

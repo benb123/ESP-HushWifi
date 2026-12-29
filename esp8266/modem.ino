@@ -26,13 +26,15 @@ static const char buildMark[] __attribute__((used)) = "HUSHBUILD=" TEXT(BUILD) C
 #define HOST_NAME 48
 struct Settings {
     uint32_t magic, crc, baud;
-    uint8_t flags, haveKey;                                 // flags: ECHO and FLOW
+    uint8_t flags, haveKey;                                 // flags: ECHO, FLOW and BREAK; bits 4-7 are free
     char ssid[33], pass[65];
     uint8_t key[32], seed[32];
     struct { char name[HOST_NAME]; uint8_t sha[32]; } hosts[HOSTS];
 };
-enum { ECHO_ = 1, FLOW = 2 };
+enum { ECHO_ = 1, FLOW = 2, BREAK = 12 };                   // BREAK: two bits, which of breaks[]
+static const uint8_t breaks[4] = { 10, 1, 2, 40 };          // ms, for 1200, 19200, 9600 and 300 baud and faster
 static Settings& set() { return *(Settings*)EEPROM.getDataPtr(); }
+static int breakMs() { return breaks[(set().flags & BREAK) >> 2]; }
 
 static uint32_t checksum() {
     const uint8_t* p = (const uint8_t*)&set().baud;
@@ -710,11 +712,10 @@ static void selectDevice(int n) {
 }
 
 // AT$HIGHZ: another device uses the serial wires. The modem lets go of them, and does not listen until a
-// break: the line LOW for 10ms. No byte holds it LOW for that long at 1200 baud (7.5ms) or faster,
-// whatever the speed of the other one. n is the device to select meanwhile.
-#define BREAK_MS 10
+// break: the line LOW for AT$BRKMS, which has to be longer than any byte the other one is sent. 10ms, as
+// at first, is right from 1200 baud (7.5ms). n is the device to select meanwhile.
 static volatile uint32_t lastEdge;
-static void IRAM_ATTR onEdge() { lastEdge = millis(); }
+static void IRAM_ATTR onEdge() { lastEdge = micros(); }
 static void letGo(int n) {
     result("OK");
     Serial.flush(); delay(2);
@@ -722,10 +723,10 @@ static void letGo(int n) {
     pinMode(SERIAL_TX, INPUT);                              // off the wire before anyone else is on it
     pinMode(SERIAL_RX, INPUT_PULLUP);
     selectDevice(n);
-    lastEdge = millis();
+    lastEdge = micros();
     attachInterrupt(digitalPinToInterrupt(SERIAL_RX), onEdge, CHANGE);
     // Signed: an edge between the two reads can be the later one
-    while (digitalRead(SERIAL_RX) || (int32_t)(millis() - lastEdge) < BREAK_MS) delay(1);
+    while (digitalRead(SERIAL_RX) || (int32_t)(micros() - lastEdge) < breakMs() * 1000) delay(1);
     detachInterrupt(digitalPinToInterrupt(SERIAL_RX));
     selectDevice(selected);                                 // the other one off before we are back
     while (!digitalRead(SERIAL_RX)) delay(1);               // the end of the break
@@ -757,6 +758,7 @@ static const char help[] PROGMEM =
     "\r\nAT$HIGHZ AT$HIGHZ=1"
     "\r\n                   leave the serial port to"
     "\r\n                   a device until a break"
+    "\r\nAT$BRKMS=10        its ms: 1, 2, 10 or 40"
     "\r\nAT$UPDATE=http://host/hushwifi.bin"
     "\r\nATE0 ATE1 ATI AT$FACTORY\r\n";
 
@@ -897,7 +899,8 @@ static void command(String t) {
             : String(set().ssid[0] ? "not connected to " : "no network chosen: AT$WIFI") + set().ssid);
         say("\r\nFree memory: " + String(ESP.getFreeHeap()) + ", largest piece: " + String(largestPiece())
             + ", last start: " + resetReason() + "\r\nSpeed: " + set().baud + ", flow control: "
-            + (set().flags & FLOW ? "Control-S and Control-Q" : "none") + "\r\n");
+            + (set().flags & FLOW ? "Control-S and Control-Q" : "none")
+            + ", break: " + breakMs() + " ms\r\n");
         if (tls) say(String("Connected with ") + tlsVersion + ", most stack used " + stack_thunk_get_max_usage() + "\r\n");
     }
     else if (up == "$WIFI") {
@@ -940,6 +943,10 @@ static void command(String t) {
         int n = up == "$HIGHZ" ? selected : deviceNumber(up, 7);
         if (n >= 0 && kind == NONE) { letGo(n); return; }   // back after a break, and has said OK
         ok = false;
+    }
+    else if (up.startsWith("$BRKMS=")) {
+        ok = false;
+        for (int i = 0; i < 4; i++) if (arg == String(breaks[i])) { set().flags = (set().flags & ~BREAK) | i << 2; ok = save(); }
     }
     else if (up == "$KEY") { showKey(); return; }
     else if (up == "$HOSTS") {
