@@ -90,6 +90,7 @@ messages, and what to do when something goes wrong. In short, for an ESP8266:
 | `AT$FLOW=1`, `AT$FLOW=0` | Lets the terminal pause the modem with Control-S and Control-Q, or not |
 | `AT$SELECT=n` | Selects one of [four other devices](HUSHWIFI.md#share-the-wires), 0 to 3 |
 | `AT$HIGHZ`, `AT$HIGHZ=n` | Leaves the serial port to another device, until a break |
+| `AT$HIGHZGPIO=n` | Uses the serial port only while GPIO n is LOW. `OFF`: always |
 | `AT$BRKMS=n` | How long that break is: 1, 2, 10 or 40 ms |
 | `ATE0`, `ATE1` | Does not show, or shows, the commands you type |
 | `AT$UPDATE=http://host/hushwifi.bin` | Installs new firmware over WiFi |
@@ -123,6 +124,11 @@ A session with a serial device, for example:
 **Why a break?** The modem has to know when it is meant, while the other device is sent anything at any speed.
 A break holds the line LOW for longer than any byte can, so ordinary data never looks like one.
 `AT$BRKMS` sets how long it has to be: 1 or 2 ms for fast devices, 40 for one at 300 baud.
+
+**Or let a pin decide.** If your board has a wire to spare, it can do the selecting itself. After `AT$HIGHZGPIO=4`
+the modem is on the serial wires only while its GPIO4 is LOW, like any chip with an enable input. It needs no
+commands and no break, and lets go within 20 microseconds. An open connection waits until the modem is
+selected again. This is [remembered](HUSHWIFI.md#let-a-pin-decide).
 
 The modem stays on your WiFi all the time, and after a power failure it is the one in use.
 

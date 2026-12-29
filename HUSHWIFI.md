@@ -266,6 +266,7 @@ Capital letters do not matter in commands. They do in user names and passwords.
 | `AT$FLOW=1`, `AT$FLOW=0` | [Flow control](#flow-control) on or off. Off at first. Remembered |
 | `AT$SELECT=n` | Selects one of [four other devices](#share-the-wires), 0 to 3 |
 | `AT$HIGHZ`, `AT$HIGHZ=n` | Leaves the serial port to another device, until a break |
+| `AT$HIGHZGPIO=n` | Uses the serial port only while [GPIO n is LOW](#let-a-pin-decide). `OFF`: always. Remembered |
 | `AT$BRKMS=n` | How long that [break](#share-the-wires) is: 1, 2, 10 or 40 ms. 10 at first. Remembered |
 | `ATE0`, `ATE1` | Does not show, or shows, the commands you type |
 | `AT$FACTORY` | Erases the network, its password, the key and the known servers |
@@ -338,6 +339,39 @@ Send a break at least 2ms longer than `n`.
   the chip starts, and a device could answer for a moment.
 - Hang up before `AT$HIGHZ`: during a connection the answer is `ERROR`.
 - **The selection is not remembered.** After a power failure the modem and device 0 are in use.
+
+### Let a pin decide
+
+With a wire from your board to one of the modem's free pins, the modem works like a chip with an enable input:
+
+    AT$HIGHZGPIO=4
+
+| GPIO4 | The modem |
+|---|---|
+| LOW | In use |
+| HIGH, or not connected | Has let go of TX, and ignores what it hears |
+
+**The pin has to be LOW when you type the command**, or the answer is `ERROR`. Otherwise a wrong number would
+lock you out. `ATI` shows the pin, and `AT$HIGHZGPIO=OFF` goes back to using the port always.
+
+| | Pins you can use |
+|---|---|
+| ESP-01 | 0 and 2 |
+| Other ESP8266 boards | 0, 2, 4, 5, 12, 13 and 14 |
+| ESP32 | 4, 13, 14, 15, 18, 19, 21, 22, 23, 25, 26, 27, 32 and 33 |
+
+- **On an ESP8266, keep GPIO0 and GPIO2 HIGH while the modem starts**, or it does not start. On an ESP-01, then,
+  your board has to select the modem only after that.
+- **The modem says nothing by itself**: no greeting when it starts, and no `OK` when it is selected. Wait 5ms
+  after you make the pin LOW, or send `AT` until it answers.
+- **An open connection stays open** and goes on when the modem is selected again. Some servers hang up if that
+  takes minutes.
+- **Deselect it while it is quiet.** In the middle of a text, up to 128 bytes that were on their way are lost.
+- **The first moments after power-up** are the exception: the chip itself uses TX before this program
+  starts. The 470 ohms [above](#share-the-wires) protect the other devices.
+- **A pin cannot do two things.** If it is Select A or Select B, the devices that need that one LOW
+  answer `ERROR`.
+- **Locked out?** Connect the pin to GND after the modem has started, and type `AT$HIGHZGPIO=OFF`.
 
 ## Messages
 

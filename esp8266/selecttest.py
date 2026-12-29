@@ -35,7 +35,7 @@ def length():
         if short: brk(short); silent("a break of %dms" % short)
         back("AT$BRKMS=%d" % n, long)
     assert b"OK" in ask(b"AT$BRKMS=10\r") and b"break: 10 ms" in ask(b"ATI\r")
-def wrong(): assert all(b"ERROR" in ask(b"AT$" + x + b"\r", 0.4) for x in (b"SELECT", b"SELECT=", b"SELECT=4", b"SELECT=11", b"SELECT=x", b"HIGHZ=", b"HIGHZ=4", b"HIGHZ=11", b"HIGHZX", b"BRKMS", b"BRKMS=0", b"BRKMS=3", b"BRKMS=400", b"BRKMS=x"))
+def wrong(): assert all(b"ERROR" in ask(b"AT$" + x + b"\r", 0.4) for x in (b"SELECT", b"SELECT=", b"SELECT=4", b"SELECT=11", b"SELECT=x", b"HIGHZ=", b"HIGHZ=4", b"HIGHZ=11", b"HIGHZX", b"BRKMS", b"BRKMS=0", b"BRKMS=3", b"BRKMS=400", b"BRKMS=x", b"HIGHZGPIO=", b"HIGHZGPIO=x", b"HIGHZGPIO=3", b"HIGHZGPIO=6", b"HIGHZGPIO=99"))
 bad = 0
 for test in (select, highz, other_speeds, short_break, long_quiet, length, wrong):
     try: test(); print("ok  ", test.__name__, flush=True)

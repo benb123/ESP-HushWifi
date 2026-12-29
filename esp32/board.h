@@ -5,6 +5,9 @@
 #include <esp_log.h>
 #include <esp_random.h>
 #include <esp_system.h>
+#include <esp_rom_gpio.h>
+#include <hal/gpio_ll.h>
+#include <soc/gpio_sig_map.h>
 #include <lwip/sockets.h>
 #include <lwip/tcp.h>
 #include <time.h>
@@ -13,20 +16,26 @@
 
 #if CONFIG_IDF_TARGET_ESP32
 #define CHIP "esp32"
+#define GATE_PINS 0x30EECE010ull                            // AT$HIGHZGPIO: not those of the flash, the serial port or the start
 #define SELECT_A 25                                         // AT$SELECT: two pins that do nothing as the chip starts
 #define SELECT_B 26
 #elif CONFIG_IDF_TARGET_ESP32S3
 #define CHIP "esp32s3"
+#define GATE_PINS 0x27FFF6ull
 #define SELECT_A 4
 #define SELECT_B 5
 #elif CONFIG_IDF_TARGET_ESP32C3
 #define CHIP "esp32c3"
+#define GATE_PINS 0x4FBull
 #define SELECT_A 4
 #define SELECT_B 5
 #else
 #error "no ESP-HushWiFi for this chip yet"
 #endif
 #define SERIAL_TX TX
+// For an interrupt: pinMode() may wait
+#define releaseTx() do { esp_rom_gpio_connect_out_signal(SERIAL_TX, SIG_GPIO_OUT_IDX, false, false); \
+    gpio_ll_output_disable(&GPIO, SERIAL_TX); gpio_ll_func_sel(&GPIO, SERIAL_TX, PIN_FUNC_GPIO); } while (0)
 #define SERIAL_RX RX
 #define CHIP_MARK " " CHIP                                  // sign.py: firmware for which chip
 #define UPDATE_TEXT "HushWiFi update 1 " CHIP               // so that one chip refuses another's firmware

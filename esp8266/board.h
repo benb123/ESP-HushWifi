@@ -40,7 +40,10 @@ int os_get_random(unsigned char* buf, size_t len);
 typedef WiFiClient Net;
 #define SELECT_A 0                                          // AT$SELECT: the two free pins of an ESP-01.
 #define SELECT_B 2                                          // both must be HIGH as the chip starts
+#define GATE_PINS 0x7035                                    // AT$HIGHZGPIO: 0, 2, 4, 5, 12, 13 and 14
 #define SERIAL_TX 1
+// For an interrupt: pinMode() is not in RAM
+#define releaseTx() do { GPF(SERIAL_TX) = GPFFS(GPFFS_GPIO(SERIAL_TX)); GPEC = 1 << SERIAL_TX; } while (0)
 #define SERIAL_RX 3
 #define boardStart()
 #define boardNumber() ESP.getChipId()

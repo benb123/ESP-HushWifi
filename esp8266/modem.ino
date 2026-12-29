@@ -31,10 +31,14 @@ struct Settings {
     uint8_t key[32], seed[32];
     struct { char name[HOST_NAME]; uint8_t sha[32]; } hosts[HOSTS];
 };
+// What came later is behind them with a check of its own, so that older settings stay valid
+struct More { uint8_t gate, check; };                       // gate: the pin of AT$HIGHZGPIO
 enum { ECHO_ = 1, FLOW = 2, BREAK = 12 };                   // BREAK: two bits, which of breaks[]
 static const uint8_t breaks[4] = { 10, 1, 2, 40 };          // ms, for 1200, 19200, 9600 and 300 baud and faster
 static Settings& set() { return *(Settings*)EEPROM.getDataPtr(); }
 static int breakMs() { return breaks[(set().flags & BREAK) >> 2]; }
+
+static More& more() { return *(More*)(EEPROM.getDataPtr() + sizeof(Settings)); }
 
 static uint32_t checksum() {
     const uint8_t* p = (const uint8_t*)&set().baud;
@@ -47,7 +51,7 @@ static uint32_t checksum() {
 }
 static bool save() { set().crc = checksum(); return EEPROM.commit(); }
 static void loadSettings() {
-    EEPROM.begin(sizeof(Settings));
+    EEPROM.begin(sizeof(Settings) + sizeof(More));
     if (set().magic == MAGIC && set().crc == checksum()) return;
     memset(&set(), 0, sizeof(Settings));
     set().magic = MAGIC; set().baud = 19200; set().flags = ECHO_;
@@ -97,7 +101,53 @@ static bool ringPut(const uint8_t* p, size_t n) {
 static uint8_t typed[256];
 static uint16_t typedAt, typedLen;
 static bool paused;
+
+static int gate = -1;                                       // the pin of AT$HIGHZGPIO, or -1
+
+// AT$SELECT: two pins that say which of four other devices is in use. 0, as at the start: both HIGH.
+// LOW is driven, HIGH is left to the pull-ups: GPIO0 of an ESP8266 may have a button to GND.
+static uint8_t selected;
+static void selectDevice(int n) {
+    const uint8_t pins[2] = { SELECT_A, SELECT_B };
+    for (int i = 0; i < 2; i++) {
+        if (pins[i] == gate) continue;
+        if (n >> i & 1) { digitalWrite(pins[i], LOW); pinMode(pins[i], OUTPUT); }
+        else pinMode(pins[i], INPUT_PULLUP);
+    }
+}
+
+// AT$HIGHZGPIO: the serial wires are the modem's only while a pin is LOW. The interrupt lets go of TX at
+// once, whatever the modem is doing; the rest waits for startSerial(). A connection stays open meanwhile.
+static volatile bool gateWent;
+static void IRAM_ATTR onGate() { releaseTx(); gateWent = true; }
+static void stopSerial() {
+    Serial.end();
+    pinMode(SERIAL_TX, INPUT);
+    pinMode(SERIAL_RX, INPUT_PULLUP);
+}
+static void startSerial() {                                 // waits for the pin, if there is one
+    for (;;) {
+        while (gate >= 0 && digitalRead(gate)) delay(1);
+        gateWent = false;
+        Serial.setRxBufferSize(1024);
+        Serial.begin(set().baud);
+        if (gate < 0 || (!gateWent && !digitalRead(gate))) break;
+        stopSerial();                                       // it went HIGH again meanwhile
+    }
+    typedLen = 0; paused = false;                           // what came was not for us
+    if (asking == COMMAND) lineLen = 0;
+}
+static void setGate(int n) {
+    if (gate >= 0) detachInterrupt(digitalPinToInterrupt(gate));
+    gate = n;
+    if (n < 0) return;
+    pinMode(n, INPUT_PULLUP);
+    attachInterrupt(digitalPinToInterrupt(n), onGate, RISING);
+    if (digitalRead(n)) { releaseTx(); gateWent = true; }
+}
+
 static void takeTyped() {
+    if (gateWent) { stopSerial(); startSerial(); }
     while (typedLen < sizeof typed && Serial.available()) {
         uint8_t c = Serial.read();
         if (set().flags & FLOW) {
@@ -125,6 +175,7 @@ static size_t roomForSerial() {
 // At a low speed a long text takes seconds. Serial.write() would wait without a break, until the
 // chip's watchdog thinks that the program hangs and restarts it; this lets the rest run.
 static void put(uint8_t c) {
+    if (gateWent) takeTyped();
     while (!roomForSerial()) { takeTyped(); delay(1); }
     Serial.write(c);
 }
@@ -700,17 +751,6 @@ static void showKey() {
     result("OK");
 }
 
-// AT$SELECT: two pins that say which of four other devices is in use. 0, as at the start: both HIGH.
-// LOW is driven, HIGH is left to the pull-ups: GPIO0 of an ESP8266 may have a button to GND.
-static uint8_t selected;
-static void selectDevice(int n) {
-    const uint8_t pins[2] = { SELECT_A, SELECT_B };
-    for (int i = 0; i < 2; i++) {
-        if (n >> i & 1) { digitalWrite(pins[i], LOW); pinMode(pins[i], OUTPUT); }
-        else pinMode(pins[i], INPUT_PULLUP);
-    }
-}
-
 // AT$HIGHZ: another device uses the serial wires. The modem lets go of them, and does not listen until a
 // break: the line LOW for AT$BRKMS, which has to be longer than any byte the other one is sent. 10ms, as
 // at first, is right from 1200 baud (7.5ms). n is the device to select meanwhile.
@@ -719,9 +759,7 @@ static void IRAM_ATTR onEdge() { lastEdge = micros(); }
 static void letGo(int n) {
     result("OK");
     Serial.flush(); delay(2);
-    Serial.end();
-    pinMode(SERIAL_TX, INPUT);                              // off the wire before anyone else is on it
-    pinMode(SERIAL_RX, INPUT_PULLUP);
+    stopSerial();                                           // off the wire before anyone else is on it
     selectDevice(n);
     lastEdge = micros();
     attachInterrupt(digitalPinToInterrupt(SERIAL_RX), onEdge, CHANGE);
@@ -730,15 +768,30 @@ static void letGo(int n) {
     detachInterrupt(digitalPinToInterrupt(SERIAL_RX));
     selectDevice(selected);                                 // the other one off before we are back
     while (!digitalRead(SERIAL_RX)) delay(1);               // the end of the break
-    typedLen = 0; paused = false;
-    Serial.setRxBufferSize(1024);
-    Serial.begin(set().baud);
+    startSerial();
     result("OK");
 }
 
-// The 0 to 3 after a command's =, or -1
+// The 0 to 3 after a command's =, or -1. Also -1 if it needs the pin that AT$HIGHZGPIO has
 static int deviceNumber(const String& up, unsigned at) {
-    return up.length() == at + 1 && up[at] >= '0' && up[at] <= '3' ? up[at] - '0' : -1;
+    int n = up.length() == at + 1 && up[at] >= '0' && up[at] <= '3' ? up[at] - '0' : -1;
+    return n > 0 && ((n & 1 && gate == SELECT_A) || (n & 2 && gate == SELECT_B)) ? -1 : n;
+}
+
+// Only a pin that is LOW now, as it has to be while the modem is in use: any other would lock everyone out
+static bool chooseGate(const String& arg) {
+    int n = -1;
+    if (arg != "OFF") {
+        n = arg.toInt();
+        if (arg != String(n) || n < 0 || n > 63 || !((uint64_t)GATE_PINS >> n & 1)) return false;
+        if (n == gate) return true;
+        if ((selected & 1 && n == SELECT_A) || (selected & 2 && n == SELECT_B)) return false;
+        pinMode(n, INPUT_PULLUP); delay(1);
+        if (digitalRead(n)) return false;
+    }
+    setGate(n);
+    more().gate = n; more().check = ~n;
+    return save();
 }
 
 static const char help[] PROGMEM =
@@ -758,6 +811,7 @@ static const char help[] PROGMEM =
     "\r\nAT$HIGHZ AT$HIGHZ=1"
     "\r\n                   leave the serial port to"
     "\r\n                   a device until a break"
+    "\r\nAT$HIGHZGPIO=2     leave it while GPIO2 is HIGH"
     "\r\nAT$BRKMS=10        its ms: 1, 2, 10 or 40"
     "\r\nAT$UPDATE=http://host/hushwifi.bin"
     "\r\nATE0 ATE1 ATI AT$FACTORY\r\n";
@@ -900,7 +954,8 @@ static void command(String t) {
         say("\r\nFree memory: " + String(ESP.getFreeHeap()) + ", largest piece: " + String(largestPiece())
             + ", last start: " + resetReason() + "\r\nSpeed: " + set().baud + ", flow control: "
             + (set().flags & FLOW ? "Control-S and Control-Q" : "none")
-            + ", break: " + breakMs() + " ms\r\n");
+            + ", break: " + breakMs() + " ms"
+            + (gate < 0 ? String() : String(", in use while GPIO") + gate + " is LOW") + "\r\n");
         if (tls) say(String("Connected with ") + tlsVersion + ", most stack used " + stack_thunk_get_max_usage() + "\r\n");
     }
     else if (up == "$WIFI") {
@@ -944,6 +999,7 @@ static void command(String t) {
         if (n >= 0 && kind == NONE) { letGo(n); return; }   // back after a break, and has said OK
         ok = false;
     }
+    else if (up.startsWith("$HIGHZGPIO=")) ok = chooseGate(up.substring(11));
     else if (up.startsWith("$BRKMS=")) {
         ok = false;
         for (int i = 0; i < 4; i++) if (arg == String(breaks[i])) { set().flags = (set().flags & ~BREAK) | i << 2; ok = save(); }
@@ -970,6 +1026,7 @@ static void command(String t) {
         uint32_t baud = set().baud;
         memset(&set(), 0, sizeof(Settings));
         set().magic = MAGIC; set().baud = baud; set().flags = ECHO_;
+        setGate(-1); more().gate = more().check = 0;
         ok = save();
         WiFi.disconnect();
     }
@@ -1134,12 +1191,19 @@ static void serveConnection() {
 }
 
 void setup() {
+    loadSettings();                                         // before the first say(), which looks at them
+    if (more().gate == (uint8_t)~more().check && more().gate < 64 && (uint64_t)GATE_PINS >> more().gate & 1) setGate(more().gate);
     selectDevice(0);
     boardStart();
+    if (gate >= 0) {                                        // the wires may be someone else's: not a word
+        haveBig();
+        if (set().ssid[0]) joinWifi();
+        stopSerial(); startSerial();
+        return;
+    }
     Serial.setRxBufferSize(1024);
     Serial.begin(19200);
     haveBig();
-    loadSettings();                                         // before the first say(), which looks at them
     say("\r\n\r\nESP-HushWiFi. AT? for help\r\n");
     if (set().baud != 19200) { Serial.flush(); Serial.updateBaudRate(set().baud); }
     result("OK");
