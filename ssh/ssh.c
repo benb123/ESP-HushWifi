@@ -18,7 +18,7 @@ enum { ST_VERSION, ST_KEX, ST_SERVICE, ST_AUTH, ST_ASKED, ST_OPENING, ST_PTY, ST
 enum { RX_IDLE, RX_WAIT_REPLY, RX_WAIT_NEWKEYS };
 enum { DO_SERVICE = 1, DO_KEYAUTH = 2, DO_OPEN = 4, DO_PTY = 8, DO_SHELL = 16, DO_CLOSE = 32, DO_RESIZE = 64 };
 
-#define VERSION "SSH-2.0-C64SSH_1.0"
+#define VERSION "SSH-2.0-HushWiFi_1.8"
 #define KEX "curve25519-sha256,curve25519-sha256@libssh.org"
 #define HOSTALG "ecdsa-sha2-nistp256"
 #define CIPHER "chacha20-poly1305@openssh.com"

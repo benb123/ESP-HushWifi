@@ -39,7 +39,7 @@ Both chips run the same program, with the same commands:
 |---|---|---|
 | Boards | ESP-01, D1 mini, NodeMCU | Development boards with the original ESP32 |
 | Flash memory needed | 1MB | 4MB |
-| State | **Released** | **Trial version**: [download](https://github.com/benb123/ESP-HushWifi/releases/tag/1.7-esp32) |
+| State | **Released** | **Trial version**: [download](https://github.com/benb123/ESP-HushWifi/releases/latest) |
 | SSH, TLS, `AT$GET`, plain connections | Yes | Yes |
 | Login with SSH, from dialling to the shell | 0.8 s | 0.5 s |
 | Memory left during an SSH session | 10KB | 190KB |
@@ -59,7 +59,7 @@ Today both do the same things. Both use 2.4GHz WiFi only.
 **[The user guide](HUSHWIFI.md)** has everything: what to buy, how to install, the wiring, the
 messages, and what to do when something goes wrong. In short, for an ESP8266:
 
-1. Download the firmware, `ESP-HushWiFi-….bin`, from the [latest release](https://github.com/benb123/ESP-HushWifi/releases/latest)
+1. Download the firmware, `ESP-HushWiFi-….bin` without `esp32` in its name, from the [latest release](https://github.com/benb123/ESP-HushWifi/releases/latest)
    (or [build it yourself](HUSHWIFI.md#build-it-yourself)).
 2. Write it to the board with `esptool` ([how](HUSHWIFI.md#install-the-firmware)).
 3. Open a terminal program at 19200 baud, type `AT$WIFI` and choose your network.

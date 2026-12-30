@@ -4,7 +4,7 @@ The same modem as on the ESP8266, for a board with an original **ESP32 and 4MB o
 and messages are the ones in [the user guide](../HUSHWIFI.md); this page has only what is different.
 
 It is tested on one board, an ESP32-D0WDQ6 with a CP2102 USB chip, over WiFi with a computer on the
-serial port. It is a trial version: [download it](https://github.com/benb123/ESP-HushWifi/releases/tag/1.7-esp32), or build it yourself.
+serial port. It is a trial version: [download it](https://github.com/benb123/ESP-HushWifi/releases/latest), or build it yourself.
 
 | | ESP-01 | ESP32 |
 |---|---|---|
@@ -14,10 +14,10 @@ serial port. It is a trial version: [download it](https://github.com/benb123/ESP
 
 ## Install
 
-Download `ESP-HushWiFi-esp32-1.7.bin` from [its release](https://github.com/benb123/ESP-HushWifi/releases/tag/1.7-esp32). Then, with your own port name:
+Download `ESP-HushWiFi-esp32-1.8.bin` from [the latest release](https://github.com/benb123/ESP-HushWifi/releases/latest). Then, with your own port name:
 
     python3 -m pip install esptool
-    esptool --port PORT write-flash 0 ESP-HushWiFi-esp32-1.7.bin
+    esptool --port PORT write-flash 0 ESP-HushWiFi-esp32-1.8.bin
 
 This erases what was on the board, settings included. Then go on with
 [Join your WiFi](../HUSHWIFI.md#join-your-wifi).

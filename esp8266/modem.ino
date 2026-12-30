@@ -13,8 +13,8 @@
 #include "update_key.h"
 #include "certs.h"
 
-#define VERSION "1.7"
-#define BUILD 8                 // goes up with every release: WiFi updates never go back
+#define VERSION "1.8"
+#define BUILD 9                 // goes up with every release: WiFi updates never go back
 #define TEXT2(x) #x
 #define TEXT(x) TEXT2(x)
 static const char buildMark[] __attribute__((used)) = "HUSHBUILD=" TEXT(BUILD) CHIP_MARK;    // sign.py looks for this

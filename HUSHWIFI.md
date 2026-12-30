@@ -38,7 +38,7 @@ use a Hayes modem will do. It makes plain connections too, for bulletin boards, 
 
 ## Install the firmware
 
-You need the firmware, `ESP-HushWiFi-1.7.bin` or newer, from the [latest release](https://github.com/benb123/ESP-HushWifi/releases/latest)
+You need the firmware, `ESP-HushWiFi-1.8.bin` or newer, from the [latest release](https://github.com/benb123/ESP-HushWifi/releases/latest)
 (or [build it](#build-it-yourself): it is then called `modem.ino.bin`), and Espressif's `esptool`, version 4:
 
     pip install "esptool<5"
@@ -59,7 +59,7 @@ You need the firmware, `ESP-HushWiFi-1.7.bin` or newer, from the [latest release
 
 **3. Write it.** Use your own port name:
 
-    esptool.py --port /dev/cu.usbserial-1130 --baud 115200 write_flash --flash_mode dout --flash_size detect 0 ESP-HushWiFi-1.7.bin
+    esptool.py --port /dev/cu.usbserial-1130 --baud 115200 write_flash --flash_mode dout --flash_size detect 0 ESP-HushWiFi-1.8.bin
 
 For an ESP-01 on an adapter without automatic reset, add `--before no_reset` in front of
 `write_flash`. If `esptool` then fails, plug the chip in again before the next try: such an adapter
@@ -295,7 +295,7 @@ modem makes the server wait. You can also press the keys yourself, to stop a lon
 
 ### Share the wires
 
-The modem can switch between up to four other devices on the same board, with two pins:
+From version 1.8, the modem can switch between up to four other devices on the same board, with two pins:
 
 | | Select A | Select B |
 |---|---|---|
