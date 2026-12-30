@@ -264,6 +264,10 @@ Capital letters do not matter in commands. They do in user names and passwords.
 | `AT$FORGET=host:port` | Forgets a server |
 | `AT$BAUD=n` | Changes the speed, 300 to 115200. `OK` still comes at the old speed. Remembered |
 | `AT$FLOW=1`, `AT$FLOW=0` | [Flow control](#flow-control) on or off. Off at first. Remembered |
+| `AT$SELECT=n` | Selects one of [four other devices](#share-the-wires), 0 to 3 |
+| `AT$HIGHZ`, `AT$HIGHZ=n` | Leaves the serial port to another device, until a break |
+| `AT$HIGHZGPIO=n` | Uses the serial port only while [GPIO n is LOW](#let-a-pin-decide). `OFF`: always. Remembered |
+| `AT$BRKMS=n` | How long that [break](#share-the-wires) is: 1, 2, 10 or 40 ms. 10 at first. Remembered |
 | `ATE0`, `ATE1` | Does not show, or shows, the commands you type |
 | `AT$FACTORY` | Erases the network, its password, the key and the known servers |
 | `AT$UPDATE=http://...` | Installs new firmware over WiFi: see [Updates](#updates) |
@@ -288,6 +292,86 @@ modem makes the server wait. You can also press the keys yourself, to stop a lon
   codes out of what your device sends, so they do not reach the server either. Editors such as `nano`
   use them.
 - **If the screen stays silent**, press Control-Q. When no connection is open, Return works too.
+
+### Share the wires
+
+The modem can switch between up to four other devices on the same board, with two pins:
+
+| | Select A | Select B |
+|---|---|---|
+| ESP8266 | GPIO0 | GPIO2 |
+| ESP32 | GPIO25 | GPIO26 |
+| Device 0, also after power-up | HIGH | HIGH |
+| Device 1 | LOW | HIGH |
+| Device 2 | HIGH | LOW |
+| Device 3 | LOW | LOW |
+
+**A device with wires of its own**, such as SPI: `AT$SELECT=1`. The modem stays in use.
+
+**A device on the modem's serial wires:** `AT$HIGHZ=1`. The modem answers `OK`, lets go of its TX pin, ignores
+what it hears, and selects the device. `AT$HIGHZ` alone does the same without changing the selection.
+
+**To get the modem back, send a break:** hold the line LOW for 12ms or more. Most serial ports and terminal
+programs can do that. The modem goes back to the device that `AT$SELECT` chose, and says `OK` at its own
+speed when the break is over. A break is longer than any byte, so ordinary data does not look like one.
+The modem stays on your WiFi all the time.
+
+**The length of the break** has to suit the speed of the other device, not the modem's. `AT$BRKMS=n` sets it:
+
+| The other device's speed | n |
+|---|---|
+| 300 baud and faster | 40 |
+| 1200 baud and faster | 10, as it is at first |
+| 9600 baud and faster | 2 |
+| 19200 baud and faster, and MIDI | 1 |
+
+Send a break at least 2ms longer than `n`.
+
+- **Four devices** need a decoder such as half a 74HC139: Select A to its A input, Select B to its B input. Its
+  outputs Y3, Y2, Y1 and Y0 are then for devices 0, 1, 2 and 3, LOW for the one in use.
+- **One or two** need no extra parts if each has an enable input that works on LOW: connect it to Select A
+  or Select B, and use only `1` and `2`. Then 0 is none.
+- **Device 0 must not be on the serial wires**, as it is selected while the modem starts.
+- **A device that is not selected must let go of the modem's TX wire**, not just be silent.
+- **The selected device hears the break too.** Nearly all ignore it.
+- **Fit a 10k resistor to 3.3V on both select pins.** An ESP8266 does not start with GPIO0 or GPIO2 LOW.
+- **Fit about 470 ohms between the modem's TX pin and the shared wire.** The select pins may flicker while
+  the chip starts, and a device could answer for a moment.
+- Hang up before `AT$HIGHZ`: during a connection the answer is `ERROR`.
+- **The selection is not remembered.** After a power failure the modem and device 0 are in use.
+
+### Let a pin decide
+
+With a wire from your board to one of the modem's free pins, the modem works like a chip with an enable input:
+
+    AT$HIGHZGPIO=4
+
+| GPIO4 | The modem |
+|---|---|
+| LOW | In use |
+| HIGH, or not connected | Has let go of TX, and ignores what it hears |
+
+**The pin has to be LOW when you type the command**, or the answer is `ERROR`. Otherwise a wrong number would
+lock you out. `ATI` shows the pin, and `AT$HIGHZGPIO=OFF` goes back to using the port always.
+
+| | Pins you can use |
+|---|---|
+| ESP-01 | 0 and 2 |
+| Other ESP8266 boards | 0, 2, 4, 5, 12, 13 and 14 |
+| ESP32 | 4, 13, 14, 15, 18, 19, 21, 22, 23, 25, 26, 27, 32 and 33 |
+
+- **On an ESP8266, keep GPIO0 and GPIO2 HIGH while the modem starts**, or it does not start. On an ESP-01, then,
+  your board has to select the modem only after that.
+- **The modem says nothing by itself**: no greeting when it starts, and no `OK` when it is selected. Wait 5ms
+  after you make the pin LOW, or send `AT` until it answers.
+- **An open connection stays open** and goes on when the modem is selected again. Some servers hang up if that
+  takes minutes.
+- **Deselect it while it is quiet.** In the middle of a text, up to 128 bytes that were on their way are lost.
+- **The first moments after power-up** are the exception: the chip itself uses TX before this program
+  starts. The 470 ohms [above](#share-the-wires) protect the other devices.
+- **A pin cannot do two things.** If it is Select A or Select B, the devices that need that one LOW
+  answer `ERROR`.
+- **Locked out?** Connect the pin to GND after the modem has started, and type `AT$HIGHZGPIO=OFF`.
 
 ## Messages
 

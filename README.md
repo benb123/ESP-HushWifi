@@ -88,10 +88,60 @@ messages, and what to do when something goes wrong. In short, for an ESP8266:
 | `AT$FORGET=host:port` | Forgets a server |
 | `AT$BAUD=n` | Changes the speed, 300 to 115200 |
 | `AT$FLOW=1`, `AT$FLOW=0` | Lets the terminal pause the modem with Control-S and Control-Q, or not |
+| `AT$SELECT=n` | Selects one of [four other devices](HUSHWIFI.md#share-the-wires), 0 to 3 |
+| `AT$HIGHZ`, `AT$HIGHZ=n` | Leaves the serial port to another device, until a break |
+| `AT$HIGHZGPIO=n` | Uses the serial port only while GPIO n is LOW. `OFF`: always |
+| `AT$BRKMS=n` | How long that break is: 1, 2, 10 or 40 ms |
 | `ATE0`, `ATE1` | Does not show, or shows, the commands you type |
 | `AT$UPDATE=http://host/hushwifi.bin` | Installs new firmware over WiFi |
 | `AT$UPDATE` | Waits for new firmware on the cable |
 | `AT$FACTORY` | Erases the settings and keys |
+
+## Sharing a board with other devices
+
+The modem can be the switch for **up to four other devices**, with nothing but two of its pins. They can have
+wires of their own, such as SPI, or use the same serial wires as the modem.
+
+    Your computer ──┬── TX, RX ──► ESP-HushWiFi ── Select A, B ──┐
+                    │                                            │
+                    ├── TX, RX ──► serial device ◄─── enable ────┤
+                    │                                            │
+                    └── SPI ─────► SPI device ◄────── enable ────┘
+
+| To | Send | The modem |
+|---|---|---|
+| Use an SPI device | `AT$SELECT=2` | Selects device 2 and stays in use |
+| Use a serial device | `AT$HIGHZ=1` | Selects device 1, lets go of the serial wires and stops listening |
+| Get the modem back | A **break**: the line LOW for 12ms | Selects what it had before, and says `OK` |
+
+A session with a serial device, for example:
+
+    AT$HIGHZ=1          the modem says OK, and is off the wires
+    ...                 talk to the device, at any speed
+    <break>             the modem says OK, about 20ms after the break began
+    ATDT bbs.example.com
+
+**Why a break?** The modem has to know when it is meant, while the other device is sent anything at any speed.
+A break holds the line LOW for longer than any byte can, so ordinary data never looks like one.
+`AT$BRKMS` sets how long it has to be: 1 or 2 ms for fast devices, 40 for one at 300 baud.
+
+**Or let a pin decide.** If your board has a wire to spare, it can do the selecting itself. After `AT$HIGHZGPIO=4`
+the modem is on the serial wires only while its GPIO4 is LOW, like any chip with an enable input. It needs no
+commands and no break, and lets go within 20 microseconds. An open connection waits until the modem is
+selected again. This is [remembered](HUSHWIFI.md#let-a-pin-decide).
+
+The modem stays on your WiFi all the time, and after a power failure it is the one in use.
+
+| Device | Select A | Select B |
+|---|---|---|
+| 0, as at the start | HIGH | HIGH |
+| 1 | LOW | HIGH |
+| 2 | HIGH | LOW |
+| 3 | LOW | LOW |
+
+Select A and B are GPIO0 and GPIO2 on an ESP8266, GPIO25 and GPIO26 on an ESP32. For one or two devices, connect
+each to an enable input that works on LOW. Four need a small decoder chip. The parts to add, and the
+break for each speed, are in [the user guide](HUSHWIFI.md#share-the-wires).
 
 ## What it does not do
 
