@@ -3,7 +3,8 @@
    tlstest.py PORT [words of names]      (needs pyserial, and the modem on the internet)"""
 import re, socket, subprocess, sys, tempfile, time
 import serial
-s = serial.Serial(); s.port = sys.argv[1]; s.baudrate = 19200; s.timeout = 0.05; s.dtr = False; s.rts = False; s.open()
+from ready import ready
+s = serial.Serial(); s.port = sys.argv[1]; s.baudrate = 19200; s.timeout = 0.05; s.dtr = False; s.rts = False; s.open(); ready(s)
 def until(want, t):
     got = b""; end = time.time() + t
     while time.time() < end:

@@ -6,11 +6,12 @@ on this computer that accepts only the modem's key.
 """
 import getpass, os, re, socket, subprocess, sys, threading, time
 import serial
+from ready import ready
 
 port, folder, *words = sys.argv[1:]
 BAUD = 19200
 USER = getpass.getuser()
-s = serial.Serial(); s.port = port; s.baudrate = BAUD; s.timeout = 0.05; s.dtr = False; s.rts = False; s.open()
+s = serial.Serial(); s.port = port; s.baudrate = BAUD; s.timeout = 0.05; s.dtr = False; s.rts = False; s.open(); ready(s)
 seen = b""
 
 def until(pattern, t=10):

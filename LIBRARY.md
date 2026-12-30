@@ -7,8 +7,8 @@ with any terminal program can log in to a Linux computer. It has no sockets, no 
 modem commands: the firmware around it moves the bytes.
 
     ssh/        the library: ssh.h is the whole interface
-    cli/        c64ssh, the same code as a command for a Mac or Linux computer
-    esp8266/    ESP-HushWiFi (c64modem.ino), and a speed test over the serial cable (sshbench.ino)
+    cli/        hushssh, the same code as a command for a Mac or Linux computer
+    esp8266/    ESP-HushWiFi (modem.ino), and a speed test over the serial cable (sshbench.ino)
     tls/        the TLS 1.3 client, a quick check of P-384 signatures, and their tests
     arm/        the same code on an emulated 32 bit microcontroller, to measure memory
     test.py     the SSH tests; ./test.sh runs all of them
@@ -19,11 +19,11 @@ libraries inside it.
 ## Try it
 
     ./build.sh                                  # fetches BearSSL and poly1305-donna the first time
-    build/host/c64ssh --keygen                  # prints a line for ~/.ssh/authorized_keys on the server
-    build/host/c64ssh user@host
+    build/host/hushssh --keygen                  # prints a line for ~/.ssh/authorized_keys on the server
+    build/host/hushssh user@host
 
-Without a key on the server it asks for the password. `c64ssh` keeps its key and the servers it
-knows in `~/.c64ssh`; it does not use `~/.ssh`.
+Without a key on the server it asks for the password. `hushssh` keeps its key and the servers it
+knows in `~/.hushssh`; it does not use `~/.ssh`.
 
 ## What it speaks
 

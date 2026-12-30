@@ -1,4 +1,4 @@
-// ESP-HushWiFi: a WiFi modem for a C64 terminal on an ESP8266, with SSH.
+// ESP-HushWiFi: a WiFi modem on an ESP8266 or ESP32, for anything with a serial port, with SSH and TLS.
 //
 //   AT$WIFI                    choose a network and type its password
 //   ATDT host:port             a plain connection (port 23: telnet)
@@ -9,14 +9,7 @@
 //
 // The library in ssh/ does the SSH part. Its callbacks run on a separate stack, where nothing
 // may wait or yield: they only put things into buffers, and loop() does the rest.
-#include <ESP8266WiFi.h>
-#include <EEPROM.h>
-#include <StackThunk.h>
-#include <Updater.h>
-#include <WiFiClientSecure.h>
-#include <time.h>
-#include "src/ssh.h"
-#include "src/tls13.h"
+#include "board.h"                  // everything that differs between the ESP8266 and the ESP32
 #include "update_key.h"
 #include "certs.h"
 
@@ -24,31 +17,7 @@
 #define BUILD 8                 // goes up with every release: WiFi updates never go back
 #define TEXT2(x) #x
 #define TEXT(x) TEXT2(x)
-static const char buildMark[] __attribute__((used)) = "HUSHBUILD=" TEXT(BUILD);    // sign.py looks for this
-
-extern "C" {
-size_t thunk_ssh_input(ssh_client*, const uint8_t*, size_t);
-size_t thunk_ssh_pending(ssh_client*, const uint8_t**);
-make_stack_thunk(ssh_input);
-make_stack_thunk(ssh_pending);
-int thunk_ssh_check_signature(const uint8_t*, const uint8_t*, const uint8_t*);
-make_stack_thunk(ssh_check_signature);
-int thunk_ssh_make_key(const void*, size_t, uint8_t*);
-int thunk_ssh_public_blob(const uint8_t*, uint8_t*);
-make_stack_thunk(ssh_make_key);
-make_stack_thunk(ssh_public_blob);
-void thunk_tls13_init(tls13_client*, const tls13_config*, const uint8_t*);
-size_t thunk_tls13_input(tls13_client*, const uint8_t*, size_t);
-size_t thunk_tls13_write(tls13_client*, const uint8_t*, size_t);
-void thunk_tls13_sent(tls13_client*, size_t);
-void thunk_tls13_close(tls13_client*);
-make_stack_thunk(tls13_init);
-make_stack_thunk(tls13_input);
-make_stack_thunk(tls13_write);
-make_stack_thunk(tls13_sent);
-make_stack_thunk(tls13_close);
-int os_get_random(unsigned char* buf, size_t len);
-}
+static const char buildMark[] __attribute__((used)) = "HUSHBUILD=" TEXT(BUILD) CHIP_MARK;    // sign.py looks for this
 
 // ---------------------------------------------------------------- settings, in one flash sector
 
@@ -86,9 +55,9 @@ static void loadSettings() {
 
 enum { NONE, PLAIN, SSH };
 enum { COMMAND, HOSTKEY, PASSWORD, NETNAME, NETPASS };      // what a typed line is for
-static WiFiClient plainNet;
-static WiFiClient* tls;                                     // only while there is a TLS connection
-static WiFiClient* net = &plainNet;
+static Net plainNet;
+static Net* tls;                                            // only while there is a TLS connection
+static Net* net = &plainNet;
 // TLS needs this much in one piece. Any small thing in the wrong place would split the free
 // memory, so it is taken at the start and kept, except during a TLS 1.2 connection, whose
 // library takes its own.
@@ -104,7 +73,7 @@ static uint8_t hostSha[32];
 static bool wantHostKey, wantPassword, passwordAgain, shellOpen;
 static uint32_t dialedAt;
 
-static uint8_t ring[3072];                                  // on its way to the C64
+static uint8_t ring[3072];                                  // on its way to the serial port
 static uint16_t ringAt, ringLen, ringText;                  // ringText: of these, not terminal data
 static uint8_t in[512];
 static uint16_t inAt, inLen;
@@ -121,7 +90,7 @@ static bool ringPut(const uint8_t* p, size_t n) {
     while (n--) ring[(ringAt + ringLen++) % sizeof ring] = *p++;
     return true;
 }
-// Everything typed comes through here. With AT$FLOW=1 the C64 stops our output with Control-S and
+// Everything typed comes through here. With AT$FLOW=1 the terminal stops our output with Control-S and
 // starts it again with Control-Q; these are taken out here, before anything can wait behind them.
 static uint8_t typed[256];
 static uint16_t typedAt, typedLen;
@@ -132,7 +101,7 @@ static void takeTyped() {
         if (set().flags & FLOW) {
             if (c == 19) { paused = true; continue; }
             if (c == 17) { paused = false; continue; }
-            // A C64 that was reset meanwhile does not know that it has to say Control-Q
+            // A terminal that was reset meanwhile does not know that it has to say Control-Q
             if (!online && (c == '\r' || c == 3)) paused = false;
         }
         typed[(typedAt + typedLen++) % sizeof typed] = c;
@@ -146,7 +115,7 @@ static int typedRead() {
 }
 // How many bytes may go into the chip's queue of 128. What is in it cannot be stopped any more, so
 // with flow control it is kept short.
-static size_t roomForC64() {
+static size_t roomForSerial() {
     int n = Serial.availableForWrite() - (set().flags & FLOW ? 112 : 1);
     return n > 0 && !paused ? n : 0;
 }
@@ -154,7 +123,7 @@ static size_t roomForC64() {
 // At a low speed a long text takes seconds. Serial.write() would wait without a break, until the
 // chip's watchdog thinks that the program hangs and restarts it; this lets the rest run.
 static void put(uint8_t c) {
-    while (!roomForC64()) { takeTyped(); delay(1); }
+    while (!roomForSerial()) { takeTyped(); delay(1); }
     Serial.write(c);
 }
 static void say(const String& t) { for (size_t i = 0; i < t.length(); i++) put(t[i]); }
@@ -195,7 +164,7 @@ static void randomSeed64(uint8_t out[64]) {
     struct { uint8_t old[32], chip[64]; uint32_t t[4]; } mix;
     memcpy(mix.old, set().seed, 32);
     for (int i = 0; i < 64; i++) { os_get_random(mix.chip + i, 1); delayMicroseconds(50); }
-    mix.t[0] = micros(); mix.t[1] = ESP.getCycleCount(); mix.t[2] = ESP.getChipId(); mix.t[3] = WiFi.RSSI();
+    mix.t[0] = micros(); mix.t[1] = ESP.getCycleCount(); mix.t[2] = boardNumber(); mix.t[3] = WiFi.RSSI();
     br_sha256_context h;
     for (uint8_t i = 0; i < 3; i++) {
         br_sha256_init(&h);
@@ -384,8 +353,8 @@ static const char* certificateError(int why) {
 }
 
 // TLS 1.3, with our own code: see tls13.h
-class Tls13 : public WiFiClient {
-    WiFiClient raw;
+class Tls13 : public Net {
+    Net raw;
     tls13_client* c = 0;
     br_x509_minimal_context* x = 0;
     bool send() {
@@ -480,30 +449,7 @@ public:
     int availableForWrite() override { const uint8_t* p; return c && tls13_ready(c) && !tls13_pending(c, &p) && raw.availableForWrite() ? TLS13_WRITE : 0; }
 };
 
-static const char* startTls12(const String& host, int port) {
-    static char text[80];
-    free(big); big = 0;
-    WiFiClientSecure* t = new WiFiClientSecure;
-    net = tls = t;
-    t->setCertStore(&authorities);
-    t->setSSLVersion(BR_TLS12, BR_TLS12);
-    // Without this the library also offers 3DES, CBC and key exchange without forward secrecy
-    static const uint16_t ciphers[] = {
-        BR_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256, BR_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
-        BR_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
-        BR_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, BR_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 };
-    if (!t->setCiphers(ciphers, sizeof ciphers / sizeof *ciphers)) return "not enough memory";
-    t->setBufferSizes(16384, 512);
-    t->setTimeout(15000);
-    if (t->connect(host.c_str(), port)) return 0;
-    int error = t->getLastSSLError(text, sizeof text);
-    if (strstr(text, "received fatal alert")) {             // the number is then the server's reason
-        if (error == 40 || error == 70 || error == 71) return "the server has only outdated encryption";
-        snprintf(text, sizeof text, "the server refused, for reason %d", error);
-        return text;
-    }
-    return !error ? "" : error > BR_ERR_X509_OK && error <= BR_ERR_X509_NOT_TRUSTED ? certificateError(error) : text;
-}
+#include "tls12.h"                  // startTls12(): the chip has its own way
 
 static const char* startTls(const String& host, int port) {  // returns why not, or 0
     if (!haveTime()) return "the modem could not get the time from the internet";
@@ -606,11 +552,11 @@ static bool nextLine(char* to, size_t size) {               // what is too long 
     return false;
 }
 
-static bool pass(uint32_t n, bool toTheEnd) {               // from the server to the C64
+static bool pass(uint32_t n, bool toTheEnd) {               // from the server to the serial port
     while (toTheEnd || n--) {
         int c = nextByte();
         if (c < 0) return toTheEnd && !stopped && !late;
-        while (!roomForC64()) { if (!mayGoOn()) return false; delay(1); }
+        while (!roomForSerial()) { if (!mayGoOn()) return false; delay(1); }
         put(c);
     }
     return true;
@@ -712,7 +658,7 @@ static void radioOn() {
     if (WiFi.getMode() == WIFI_STA) return;
     WiFi.persistent(false);                                 // the network is kept in our own settings
     WiFi.mode(WIFI_STA);
-    WiFi.setSleepMode(WIFI_NONE_SLEEP);
+    noSleep();
     WiFi.setAutoReconnect(true);
     configTime(0, 0, "pool.ntp.org", "time.cloudflare.com");
 }
@@ -727,7 +673,7 @@ static void waitWifi() {
     say("\r\nConnecting");
     for (int i = 0; i < 40 && WiFi.status() != WL_CONNECTED; i++) { delay(500); if (i % 2) say("."); }
     if (WiFi.status() == WL_CONNECTED) { say("\r\n" + WiFi.localIP().toString()); result("OK"); }
-    else if (WiFi.status() == WL_WRONG_PASSWORD) { say("\r\nWrong password"); result("ERROR"); }
+    else if (wrongPassword()) { say("\r\nWrong password"); result("ERROR"); }
     else { say("\r\nNo connection"); result("ERROR"); }
 }
 
@@ -795,7 +741,7 @@ public:
         if (n != 68) return false;
         br_sha256_init(&c);
         br_sha256_update(&c, h->hash(), 32);
-        br_sha256_update(&c, "HushWiFi update 1", 17);
+        br_sha256_update(&c, UPDATE_TEXT, sizeof UPDATE_TEXT - 1);
         br_sha256_update(&c, p, 4);
         br_sha256_out(&c, digest);
         refusal = "it is not signed by the maker of this modem";
@@ -830,7 +776,7 @@ static const char* fetchFirmware(String url) {              // returns why not, 
         h.toLowerCase();
         if (h.startsWith("content-length:")) size = h.substring(15).toInt();
     }
-    if (size < 100000 || size > 1000000) return "that is not firmware";
+    if (size < 100000 || size > UPDATE_MAX) return "that is not firmware";
     Update.installSignature(&hash, &check);
     if (!Update.begin(size)) return Update.getError() == UPDATE_ERROR_BOOTSTRAP
         ? "unplug the modem and plug it in again first" : "no room for it";
@@ -862,7 +808,7 @@ static void updateOverWifi(const String& url) {
     stack_thunk_del_ref();
     net->stop();
     if (why) { say(String("\r\nNot updated: ") + why); result("ERROR"); return; }
-    say("\r\nInstalling, about 10 seconds. Do not switch off!");
+    say(UPDATE_DOES);
     result("OK");
     Serial.flush();
     ESP.restart();
@@ -903,8 +849,8 @@ static void command(String t) {
         (void)*(volatile const char*)buildMark;
         say(WiFi.status() == WL_CONNECTED ? WiFi.SSID() + ", " + WiFi.localIP().toString() + ", " + WiFi.RSSI() + " dBm"
             : String(set().ssid[0] ? "not connected to " : "no network chosen: AT$WIFI") + set().ssid);
-        say("\r\nFree memory: " + String(ESP.getFreeHeap()) + ", largest piece: " + String(ESP.getMaxFreeBlockSize())
-            + ", last start: " + ESP.getResetReason() + "\r\nSpeed: " + set().baud + ", flow control: "
+        say("\r\nFree memory: " + String(ESP.getFreeHeap()) + ", largest piece: " + String(largestPiece())
+            + ", last start: " + resetReason() + "\r\nSpeed: " + set().baud + ", flow control: "
             + (set().flags & FLOW ? "Control-S and Control-Q" : "none") + "\r\n");
         if (tls) say(String("Connected with ") + tlsVersion + ", most stack used " + stack_thunk_get_max_usage() + "\r\n");
     }
@@ -913,7 +859,9 @@ static void command(String t) {
         say("\r\nLooking for networks...\r\n");
         Serial.flush();
         radioOn();
+        beforeScan();
         int n = WiFi.scanNetworks();
+        afterScan();
         if (n > 20) n = 20;
         for (int i = 0; i < n; i++) say(String(i + 1) + "  " + WiFi.SSID(i) + "  " + WiFi.RSSI(i) + "\r\n");
         say("Number or name: ");
@@ -964,9 +912,11 @@ static void command(String t) {
     }
     else if (up.startsWith("$UPDATE=")) { updateOverWifi(arg); return; }
     else if (up == "$UPDATE") {                             // wait for new firmware on the serial port
-        result("OK");
+        ok = canWaitForCable();
+        result(ok ? "OK" : "ERROR");
         Serial.flush();
-        ESP.rebootIntoUartDownloadMode();
+        if (ok) waitForCable();
+        return;
     }
     else ok = false;
     result(ok ? "OK" : "ERROR");
@@ -1068,9 +1018,9 @@ static void sendPending() {
     }
 }
 
-static void toC64() {
+static void toSerial() {
     // While not online only messages go out; the session's data waits
-    size_t n = roomForC64(), have = online ? ringLen : ringText;
+    size_t n = roomForSerial(), have = online ? ringLen : ringText;
     if (n > have) n = have;
     if (n > sizeof ring - ringAt) n = sizeof ring - ringAt;
     if (!n) return;
@@ -1121,6 +1071,7 @@ static void serveConnection() {
 }
 
 void setup() {
+    boardStart();
     Serial.setRxBufferSize(1024);
     Serial.begin(19200);
     haveBig();
@@ -1135,7 +1086,7 @@ void setup() {
 void loop() {
     takeTyped();
     if (kind != NONE) serveConnection();
-    toC64();
+    toSerial();
     if (online) typedOnline();
     // While a login is under way only its questions take typed lines
     else if (typedPeek() >= 0 && (kind == NONE || asking != COMMAND || kind == PLAIN || shellOpen)) typedInLine(typedRead());

@@ -3,7 +3,8 @@
 misbehaves, then against public ones.   gettest.py PORT [words of names]      (needs pyserial)"""
 import re, socket, sys, threading, time
 import serial
-s = serial.Serial(); s.port = sys.argv[1]; s.baudrate = 19200; s.timeout = 0.05; s.dtr = False; s.rts = False; s.open()
+from ready import ready
+s = serial.Serial(); s.port = sys.argv[1]; s.baudrate = 19200; s.timeout = 0.05; s.dtr = False; s.rts = False; s.open(); ready(s)
 lan = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); lan.connect(("192.0.2.1", 9)); IP = lan.getsockname()[0]
 ALL = bytes(range(256)) * 12                                # every byte value must come through unchanged
 def sized(b, more=""): return ("HTTP/1.1 200 OK\r\nContent-Length: %d\r\n%s\r\n" % (len(b), more)).encode() + b

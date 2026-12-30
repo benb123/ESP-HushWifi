@@ -52,8 +52,7 @@ Both chips run the same program, with the same commands:
 the size of a stamp. Take an ESP32 to try the newer version, or for the room it has for what comes later.
 Today both do the same things. Both use 2.4GHz WiFi only.
 
-The ESP32 version is on [a branch of its own](https://github.com/benb123/ESP-HushWifi/tree/esp32):
-[its page](https://github.com/benb123/ESP-HushWifi/blob/esp32/esp32/README.md) has the details.
+[esp32/README.md](esp32/README.md) has the details of the ESP32 version.
 
 ## Start here
 
@@ -104,6 +103,7 @@ messages, and what to do when something goes wrong. In short, for an ESP8266:
 
     HUSHWIFI.md   the user guide
     esp8266/      the modem's firmware, its tools and its tests
+    esp32/        what an ESP32 needs differently: see esp32/README.md
     ssh/          a small SSH client library: see LIBRARY.md
     tls/          a small TLS 1.3 client library, and a fast check of P-384 signatures
     cli/          both libraries as commands for a Mac or Linux computer

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Puts firmware on an ESP8266 whose USB adapter cannot reset it (an ESP-01 stick).
 
-  flash.py PORT FILE.bin          asks a running c64modem to wait for new firmware (AT$UPDATE)
+  flash.py PORT FILE.bin          asks a running modem to wait for new firmware (AT$UPDATE)
   flash.py PORT FILE.bin --wait   waits until the chip is plugged in again in programming mode
 
 Needs esptool 4. The adapter allows one conversation per start, so all of it happens in one.
@@ -44,6 +44,6 @@ else:
         s = serial.Serial(); s.port = port; s.baudrate = baud; s.timeout = 1; s.dtr = False; s.rts = False; s.open()
         s.write(b"\r"); time.sleep(0.1); s.reset_input_buffer(); s.write(b"AT$UPDATE\r"); got = s.read_until(b"OK\r\n"); s.close()
         if got.endswith(b"OK\r\n"): break
-    else: sys.exit("no c64modem answers: use --wait")
+    else: sys.exit("no modem answers: use --wait")
     time.sleep(1)
     write()

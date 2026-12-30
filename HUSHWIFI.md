@@ -15,7 +15,7 @@ use a Hayes modem will do. It makes plain connections too, for bulletin boards, 
 > output at the full 19200 baud without losing a byte. Its serial port works at every speed from 300 to
 > 115200 baud. Nobody outside the project has reviewed the security. Try it at home first.
 
-> **On an ESP32** everything here applies too, except for what [its own page](https://github.com/benb123/ESP-HushWifi/blob/esp32/esp32/README.md) says.
+> **On an ESP32** everything here applies too, except for what [its own page](esp32/README.md) says.
 > Installing is different.
 
 **Contents:** [What you need](#what-you-need) · [Install](#install-the-firmware) ·
@@ -39,7 +39,7 @@ use a Hayes modem will do. It makes plain connections too, for bulletin boards, 
 ## Install the firmware
 
 You need the firmware, `ESP-HushWiFi-1.7.bin` or newer, from the [latest release](https://github.com/benb123/ESP-HushWifi/releases/latest)
-(or [build it](#build-it-yourself): it is then called `c64modem.ino.bin`), and Espressif's `esptool`, version 4:
+(or [build it](#build-it-yourself): it is then called `modem.ino.bin`), and Espressif's `esptool`, version 4:
 
     pip install "esptool<5"
 
@@ -422,7 +422,7 @@ or `arduino-cli`, with the **esp8266** boards 3.1.2 installed
 
 On Linux, first say where the tool is: `export ARDUINO_CLI=$(which arduino-cli)`. The first time it
 downloads the two cryptography libraries. The firmware is then
-`build/esp8266/out/c64modem.ino.bin`.
+`build/esp8266/out/modem.ino.bin`.
 
 **For updates over WiFi,** make your own signing key once, before the first build:
 
@@ -431,11 +431,11 @@ downloads the two cryptography libraries. The firmware is then
 The build then also makes the signed `build/esp8266/out/hushwifi.bin`. Put the first one on over the
 cable, as a modem with someone else's firmware, the releases' too, will refuse yours. Keep `~/.hushwifi/signing.pem`
 safe and private: anyone who has it can put firmware on your modems, and without it you need the
-cable. For each new version, raise `VERSION` and `BUILD` in `c64modem.ino`.
+cable. For each new version, raise `VERSION` and `BUILD` in `modem.ino`.
 
 To update over the cable a modem that already runs this firmware, without touching GPIO0:
 
-    python3 esp8266/flash.py PORT build/esp8266/out/c64modem.ino.bin
+    python3 esp8266/flash.py PORT build/esp8266/out/modem.ino.bin
 
 The network, the key and the known servers are kept.
 
